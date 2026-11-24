@@ -262,6 +262,7 @@ namespace AMZNGoDSDK.Editor
                 BannerAdUnitId = runtimeSettings.BannerAdUnitId,
                 BannerPosition = runtimeSettings.BannerPosition,
                 BannerFallbackDisabled = runtimeSettings.BannerFallbackDisabled,
+                CrossPromoBannerDisabled = runtimeSettings.CrossPromoBannerDisabled,
                 InterstitialAdPlacement = Runtime.AppLovinSettingData.NormalizeAdPlacement(
                     runtimeSettings.InterstitialAdPlacement, Runtime.AppLovinSettingData.DefaultInterstitialAdPlacement),
                 RewardedAdPlacement = Runtime.AppLovinSettingData.NormalizeAdPlacement(
@@ -561,6 +562,7 @@ namespace AMZNGoDSDK.Editor
                 BannerAdUnitId = editorSettings.BannerAdUnitId,
                 BannerPosition = editorSettings.BannerPosition,
                 BannerFallbackDisabled = editorSettings.BannerFallbackDisabled,
+                CrossPromoBannerDisabled = editorSettings.CrossPromoBannerDisabled,
                 InterstitialAdPlacement = Runtime.AppLovinSettingData.NormalizeAdPlacement(
                     editorSettings.InterstitialAdPlacement, Runtime.AppLovinSettingData.DefaultInterstitialAdPlacement),
                 RewardedAdPlacement = Runtime.AppLovinSettingData.NormalizeAdPlacement(

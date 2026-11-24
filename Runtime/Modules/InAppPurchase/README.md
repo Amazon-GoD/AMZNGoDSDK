@@ -304,7 +304,8 @@ dev-проекте SDK: правишь сгенерированный префа
 | Файл | Что это |
 |---|---|
 | `amazon-appstore-sdk-3.0.9.jar` | Amazon Appstore SDK — IAP + DRM + Simple Sign-in |
-| `AmazonIapV2Client.jar`, `AmazonIapV2JavaService-1.0.jar`, `AmazonCptPluginsUtils-1.0.jar`, `gson-2.2.4.jar`, `libs/*/libAmazonIapV2Bridge.so` | легаси Unity-плагин Amazon IAP V2 (JNI-мост, через который ходит C#) |
+| `AmazonIapV2Client.jar`, `AmazonIapV2JavaService-1.0.jar`, `AmazonCptPluginsUtils-1.0.jar`, `gson-2.2.4.jar` | легаси Unity-плагин Amazon IAP V2 (Java-контроллер и JSON-протокол, через которые ходит C#) |
+| `AmznGoDIapBridge.java` | мост C# ↔ контроллер плагина: заменяет `libAmazonIapV2Bridge.so` (был только под 32-бит). C# зовёт его через `AndroidJavaClass`, ответы приходят через `UnitySendMessage` |
 | `AmazonIapV2Compat.jar` | шим: возвращает удалённый в 3.0.9 класс `com.amazon.android.CrossPlatformPluginUtils`, без него легаси-плагин падает с `NoClassDefFoundError` при инициализации. Исходник и обоснование — в `AmazonIapV2Compat~/` |
 
 Манифест: `com.amazon.device.iap.ResponseReceiver` (и DRM-аналог) обязаны быть объявлены в
@@ -317,10 +318,29 @@ visibility с targetSdk 30+). Вручную ничего прописывать
 (например, в `Assets/Plugins/Android/AndroidManifest.xml` этого проекта) он не дублирует.
 С выключенным модулем записи вырезает `DisabledModuleManifestCleaner`.
 
-**Ограничение:** `libAmazonIapV2Bridge.so` собран только под 32-бит (`armeabi-v7a`, `armeabi`, `x86`) —
-arm64-сборка с этим плагином работать не будет. Проект сейчас собирается под ARMv7
-(`AndroidTargetArchitectures: 1`). Для перехода на arm64 легаси-плагин надо заменить прямыми
-вызовами `com.amazon.device.iap.PurchasingService` через `AndroidJavaClass`/`AndroidJavaProxy`.
+**Архитектуры:** нативного кода в модуле нет, он собирается под любой ABI (ARMv7, ARM64).
+Раньше C# ходил в плагин через `libAmazonIapV2Bridge.so`, собранный Amazon только под 32-бит;
+его заменил `AmznGoDIapBridge.java` — тот же контроллер, тот же JSON, та же доставка ответов
+через `UnitySendMessage`. C#-сторона моста — `Plugins/Amazon/AmazonIapV2/Source/AmazonIapV2UnityAndroid.cs`.
+
+**Minify (R8/ProGuard).** `AmznGoDIapBridge` вызывается из C# по имени класса, а модели плагина
+сериализуются через Gson рефлексией. Keep-правила при включённом модуле дописывает в
+`unityLibrary/proguard-unity.txt` сгенерированного Gradle-проекта `IapBridgeGradleInjector`
+(`Editor/SdkModulesSettings/IapBridgeGradleInjector.cs`) — руками ничего добавлять не нужно:
+
+```
+-keep class com.amzngod.sdk.iap.AmznGoDIapBridge { *; }
+-keep class com.amazon.** { *; }
+-dontwarn com.amazon.**
+-keepattributes Signature,InnerClasses,EnclosingMethod,*Annotation*
+```
+
+Тот же инжектор проверяет, что `AmznGoDIapBridge.java` попал в Gradle-проект: если у файла
+выключена платформа Android в настройках импорта, в лог сборки пишется ошибка с инструкцией.
+
+Сам ARM64-билд требует IL2CPP (Mono на Android — только ARMv7) и Force Resolve в Android
+Resolver после смены архитектур: он держит в `mainTemplate.gradle` исключения `/lib/<abi>/*`
+под текущий набор ABI.
 
 ## Устройство модуля
 

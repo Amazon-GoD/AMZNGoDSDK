@@ -49,6 +49,13 @@ namespace AMZNGoDSDK.Runtime
         /// </summary>
         public bool BannerFallbackDisabled;
 
+        /// <summary>
+        /// Switches the cross-promo creative off in the banner slot: the MAX banner is shown from
+        /// the start, without waiting for the caps. Inverted on purpose: a config saved before
+        /// this field existed keeps the cross-promo banner. Applied only while this module is enabled.
+        /// </summary>
+        public bool CrossPromoBannerDisabled;
+
         public string InterstitialAdPlacement = DefaultInterstitialAdPlacement;
         public string RewardedAdPlacement = DefaultRewardedAdPlacement;
 

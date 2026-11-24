@@ -16,7 +16,6 @@
 * limitations under the License.
 */
 
-using System.Runtime.InteropServices;
 #if UNITY_ANDROID
 using UnityEngine;
 #endif
@@ -25,35 +24,75 @@ namespace com.amazon.device.iap.cpt
     public abstract partial class AmazonIapV2Impl
     {
 #if UNITY_ANDROID
+        // Modified by AMZN GoD SDK: the original implementation called libAmazonIapV2Bridge.so
+        // through [DllImport]. That library exists for 32-bit ABIs only, so it was replaced by
+        // the Java class AmznGoDIapBridge (Plugins/Android/AmznGoDIapBridge.java), which talks
+        // to the same plugin controller and works on every ABI. The JSON protocol is unchanged.
         private class AmazonIapV2UnityAndroid : AmazonIapV2UnityBase
         {
-            [DllImport ("AmazonIapV2Bridge")]
-            private static extern string nativeRegisterCallbackGameObject(string name);
+            private const string BridgeClassName = "com.amzngod.sdk.iap.AmznGoDIapBridge";
 
+            // Cached JNI class handle. All calls come from the Unity main thread
+            // (module code and MonoBehaviour callbacks), which is already attached to the JVM.
+            private static AndroidJavaClass bridgeClass;
 
-            [DllImport ("AmazonIapV2Bridge")]
-            private static extern string nativeInit();
+            private static AndroidJavaClass Bridge
+            {
+                get
+                {
+                    if (bridgeClass == null)
+                    {
+                        bridgeClass = new AndroidJavaClass(BridgeClassName);
+                    }
 
-            [DllImport ("AmazonIapV2Bridge")]
-            private static extern string nativeGetUserDataJson(string jsonMessage);
+                    return bridgeClass;
+                }
+            }
 
-            [DllImport ("AmazonIapV2Bridge")]
-            private static extern string nativePurchaseJson(string jsonMessage);
+            private static void nativeRegisterCallbackGameObject(string name)
+            {
+                Bridge.CallStatic("registerCallbackGameObject", name);
+            }
 
-            [DllImport ("AmazonIapV2Bridge")]
-            private static extern string nativeGetProductDataJson(string jsonMessage);
+            private static void nativeInit()
+            {
+                Bridge.CallStatic("init");
+            }
 
-            [DllImport ("AmazonIapV2Bridge")]
-            private static extern string nativeGetPurchaseUpdatesJson(string jsonMessage);
+            private static string nativeGetUserDataJson(string jsonMessage)
+            {
+                return Bridge.CallStatic<string>("getUserData", jsonMessage);
+            }
 
-            [DllImport ("AmazonIapV2Bridge")]
-            private static extern string nativeNotifyFulfillmentJson(string jsonMessage);
+            private static string nativePurchaseJson(string jsonMessage)
+            {
+                return Bridge.CallStatic<string>("purchase", jsonMessage);
+            }
 
-            [DllImport ("AmazonIapV2Bridge")]
-            private static extern string nativeVerifyLicenseJson(string jsonMessage);
+            private static string nativeGetProductDataJson(string jsonMessage)
+            {
+                return Bridge.CallStatic<string>("getProductData", jsonMessage);
+            }
 
-            [DllImport ("AmazonIapV2Bridge")]
-            private static extern string nativeGetAppstoreSDKModeJson(string jsonMessage);
+            private static string nativeGetPurchaseUpdatesJson(string jsonMessage)
+            {
+                return Bridge.CallStatic<string>("getPurchaseUpdates", jsonMessage);
+            }
+
+            private static string nativeNotifyFulfillmentJson(string jsonMessage)
+            {
+                return Bridge.CallStatic<string>("notifyFulfillment", jsonMessage);
+            }
+
+            private static string nativeVerifyLicenseJson(string jsonMessage)
+            {
+                return Bridge.CallStatic<string>("verifyLicense", jsonMessage);
+            }
+
+            private static string nativeGetAppstoreSDKModeJson(string jsonMessage)
+            {
+                return Bridge.CallStatic<string>("getAppstoreSDKMode", jsonMessage);
+            }
 
             public static new AmazonIapV2UnityAndroid Instance
             {

@@ -63,11 +63,12 @@ namespace AMZNGoDSDK.Runtime
             ConfigDocument document;
             bool hasPackages;
             bool hasVideos;
+            bool earlyClose;
             try
             {
                 // Unity может создать отсутствующие List пустыми (UUM-99471).
                 // Определяем формат по корневым полям исходного JSON, а не по null в DTO.
-                if (!TryReadRootArrays(documentJson, out hasPackages, out hasVideos, out error))
+                if (!TryReadRootArrays(documentJson, out hasPackages, out hasVideos, out earlyClose, out error))
                     return false;
                 document = JsonUtility.FromJson<ConfigDocument>(documentJson);
             }
@@ -148,18 +149,62 @@ namespace AMZNGoDSDK.Runtime
             config = new PromosConfigurationInfo
             {
                 Weight = document.Weight,
-                Videos = document.Videos
+                Videos = document.Videos,
+                EarlyCloseEnabled = earlyClose
             };
             return true;
+        }
+
+        /// <summary>
+        /// Root field of the creative JSON: "yes" shows the video close button at the 10th
+        /// second, "no" or a missing field keeps it at the end of the video.
+        /// </summary>
+        public const string EarlyCloseField = "10s_cross";
+
+        // Reads the value that starts at valueStart as an on/off flag. Accepts the string
+        // "yes" / "true" / "1" in any case and the bare literals true / 1; anything else is off.
+        private static bool ReadFlag(string json, int valueStart)
+        {
+            int start = valueStart;
+            while (start < json.Length && char.IsWhiteSpace(json[start])) start++;
+            if (start >= json.Length)
+                return false;
+
+            int end;
+            if (json[start] == '"')
+            {
+                start++;
+                end = start;
+                while (end < json.Length && json[end] != '"')
+                {
+                    if (json[end] == '\\') end++;
+                    end++;
+                }
+            }
+            else
+            {
+                end = start;
+                while (end < json.Length && json[end] != ',' && json[end] != '}' && !char.IsWhiteSpace(json[end]))
+                    end++;
+            }
+
+            if (end > json.Length)
+                end = json.Length;
+
+            string value = json.Substring(start, end - start).Trim();
+            return string.Equals(value, "yes", StringComparison.OrdinalIgnoreCase) ||
+                   string.Equals(value, "true", StringComparison.OrdinalIgnoreCase) ||
+                   value == "1";
         }
 
         // Это проверка присутствия корневых массивов, а не замена JSON-парсера.
         // Содержимое и синтаксис документа по-прежнему разбирает JsonUtility.
         private static bool TryReadRootArrays(string json, out bool hasPackages, out bool hasVideos,
-            out string error)
+            out bool earlyClose, out string error)
         {
             hasPackages = false;
             hasVideos = false;
+            earlyClose = false;
             error = null;
             int depth = 0;
 
@@ -204,6 +249,13 @@ namespace AMZNGoDSDK.Runtime
 
                     string token = json.Substring(start, i - start + 1);
                     string name = JsonUtility.FromJson<JsonString>("{\"Value\":" + token + "}")?.Value;
+                    if (name == EarlyCloseField)
+                    {
+                        // The value itself is still walked by the loop; here it is only read.
+                        earlyClose = ReadFlag(json, next + 1);
+                        continue;
+                    }
+
                     if (name != "Packages" && name != "Videos")
                         continue;
 

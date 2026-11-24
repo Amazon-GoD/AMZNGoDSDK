@@ -1,5 +1,5 @@
 fileFormatVersion: 2
-guid: 9326783a216704c51a0f795463c92188
+guid: b25e43bdb4f64d841be32edabff6bdb8
 PluginImporter:
   externalObjects: {}
   serializedVersion: 2
@@ -15,8 +15,7 @@ PluginImporter:
       Android: Android
     second:
       enabled: 1
-      settings:
-        CPU: x86
+      settings: {}
   - first:
       Any: 
     second:

@@ -37,12 +37,16 @@ Add the package to `Packages/manifest.json` (or through
 ```
 
 - `#Releases` — always the latest release.
-- `#vX.Y.Z` (currently `#v1.0.13`) — pin an exact release version.
+- `#vX.Y.Z` (currently `#v1.0.14`) — pin an exact release version.
 
-Version 1.0.13 adds a per-provider banner switch (`SetBannerProviderEnabled`).
+Version 1.0.14 adds the `10s_cross` field of the creative JSON (cross-promo
+video close button at the 10th second), the **Banner Sources** checkboxes in
+SDK Settings and removes the 32-bit native library from the Amazon IAP module,
+which now builds for ARM64.
+Version 1.0.13 added a per-provider banner switch (`SetBannerProviderEnabled`).
 Version 1.0.12 fixed hiding of the cross-promo banner when the AppLovin MAX
 banner takes its place and added [banner controls](#banner-controls) and the
-subscription banner close-button delay setting. Neither has backend changes.
+subscription banner close-button delay setting. None of them has backend changes.
 Version 1.0.11 added the game profile to first_open: when upgrading from 1.0.10
 or older, deploy the backend first and enter the game's keys in its card on
 **Игры** («Ключи сборки»). When upgrading from 1.0.8, also read the Upgrade
@@ -143,10 +147,12 @@ instance.
 | `SetAppLovinBannerPosition(AppLovinBannerPosition)` / `AppLovinBannerPosition` | Screen anchor of the MAX banner: `BottomCenter`, `TopCenter`, `BottomLeft`, `BottomRight`, `TopLeft`, `TopRight`. |
 | `CurrentBannerProvider` / `OnBannerProviderChanged` | What the slot shows now: `None`, `CrossPromo` or `AppLovin`. |
 
-Defaults for the position and the fallback are set in
-`AMZN GoD > SDK Settings > AppLovin` (**Banner Position**, **Banner
-Fallback**); configs saved by older SDK versions keep `BottomCenter` with the
-fallback on.
+Defaults for the position and the providers are set in
+`AMZN GoD > SDK Settings > AppLovin` (**Banner Position** and **Banner
+Sources**: the **Cross-Promo Banner** and **AppLovin Banner** checkboxes, the
+latter is the former **Banner Fallback**). With **Cross-Promo Banner** off the
+MAX banner is shown from the start, without waiting for the cross-promo caps.
+Configs saved by older SDK versions keep `BottomCenter` with both sources on.
 
 The MAX banner is a native view drawn above all Unity UI. A popup or a
 fullscreen panel of the game does not cover it, and the controller cannot

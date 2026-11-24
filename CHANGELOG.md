@@ -7,6 +7,41 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.0.14] - 2026-11-24
+
+No backend changes. Games need no code changes; existing configs behave as in
+1.0.13.
+
+### Added
+
+- **`10s_cross` in the creative JSON.** A root field next to `Videos`:
+  `"10s_cross": "yes"` shows the close button of the cross-promo video at the
+  10th second of playback (interstitial and rewarded); `"no"` or no field keeps
+  it at the end of the video. A video shorter than 10 seconds keeps the button
+  at its end. Closing a rewarded video before the end gives no reward. The
+  field is read from the creative JSON only, not from the master JSON.
+- **SDK Settings → AppLovin MAX → Banner Sources.** Two checkboxes,
+  `Cross-Promo Banner` and `AppLovin Banner` (the former `Banner Fallback`).
+  With `Cross-Promo Banner` off the MAX banner is shown from the start, without
+  waiting for the cross-promo caps. Old configs keep both sources on.
+
+### Changed
+
+- **Amazon IAP no longer ships native code.** The 32-bit-only
+  `libAmazonIapV2Bridge.so` (armeabi-v7a, armeabi, x86) is replaced by
+  `AmznGoDIapBridge.java`: the same plugin controller and JSON protocol,
+  responses still arrive through `UnitySendMessage`. The module now builds for
+  any ABI, including ARM64. With the module enabled the SDK adds the R8/ProGuard
+  keep rules for the bridge to the generated Gradle project itself. An ARM64
+  build still needs IL2CPP and a Force Resolve in the Android Resolver after the
+  architectures change.
+
+### Fixed
+
+- Unity VideoPlayer fallback path: a rewarded cross-promo video closed before
+  its end no longer leaves a pending reward that the next completed video would
+  grant.
+
 ## [1.0.13] - 2026-11-11
 
 No backend changes. Existing integrations behave as in 1.0.12.

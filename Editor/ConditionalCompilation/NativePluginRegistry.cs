@@ -32,7 +32,7 @@ namespace AMZNGoDSDK.Editor
         /// только на PluginImporter'ы, C#-код модуля он не затрагивает.
         ///
         /// В реестре только модули, у которых есть нативные файлы:
-        /// - InAppPurchase — 6 .jar + 3 .so (Plugins/Android);
+        /// - InAppPurchase — 6 .jar + AmznGoDIapBridge.java (Plugins/Android);
         /// - Cross-Promo — ExoPlayer.jar, UnityExoOutput.jar, UniWebView.aar,
         ///   UniWebView.xcframework, 2 .java, Plugins/Android/AndroidManifest.xml;
         /// - AppMetrica — 26 .java (Runtime/Plugins/Android);

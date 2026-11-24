@@ -868,7 +868,8 @@ namespace AMZNGoDSDK.Runtime
                     onClose: () => onClose?.Invoke(),
                     onCTA: onCTAClick,
                     onCompleted: onRewarded,
-                    onShown: onShown);
+                    onShown: onShown,
+                    closeDelaySeconds: _crossPromoConfig.CloseDelaySeconds);
                 yield break;
             }
 
@@ -919,9 +920,9 @@ namespace AMZNGoDSDK.Runtime
                 CrossPromoAnalytics.ReportRewardDisplayed(data, placement);
             }
 
+            Action rewardHandler = null;
             if (onRewarded != null)
             {
-                Action rewardHandler = null;
                 rewardHandler = () =>
                 {
                     _videoOverlay.OnVideoCompleted -= rewardHandler;
@@ -932,8 +933,12 @@ namespace AMZNGoDSDK.Runtime
 
             _videoOverlay.Show(config, placement, () =>
             {
+                // Closed before the end (early close button): drop the pending reward so it
+                // is not granted by the next video that plays to the end.
+                if (rewardHandler != null && _videoOverlay != null)
+                    _videoOverlay.OnVideoCompleted -= rewardHandler;
                 onClose?.Invoke();
-            }, onCTAClick, onShown);
+            }, onCTAClick, onShown, _crossPromoConfig.CloseDelaySeconds);
 
             StartCoroutine(DeferredPreloadNextVideo());
         }

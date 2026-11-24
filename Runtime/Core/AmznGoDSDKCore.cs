@@ -156,6 +156,10 @@ namespace AMZNGoDSDK.Runtime
             // SDK Settings default; the game can override it at runtime.
             _crossPromoModule.SetAppLovinBannerFallbackEnabled(
                 appLovinSettings == null || !appLovinSettings.BannerFallbackDisabled);
+            // The creative is switched off only together with an enabled AppLovin module:
+            // a flag left in the config of a disabled module must not empty the banner slot.
+            _crossPromoModule.SetBannerProviderEnabled(BannerProvider.CrossPromo,
+                appLovinSettings == null || !appLovinSettings.Enabled || !appLovinSettings.CrossPromoBannerDisabled);
 #endif
             
 #if AMZN_APPMETRICA_ENABLED

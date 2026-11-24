@@ -72,6 +72,7 @@ namespace AMZNGoDSDK.Runtime
         private Coroutine _countdownCoroutine;
         private bool _isVisible;
         private bool _isMuted;
+        private int _closeDelaySeconds;
 
         #endregion
 
@@ -169,9 +170,11 @@ namespace AMZNGoDSDK.Runtime
         /// Shows the overlay with the given promo configuration.
         /// If the video was preloaded, playback starts instantly.
         /// </summary>
-        public void Show(PromoConfiguration config, string placement = null, Action onClose = null, Action onCTA = null, Action onShown = null)
+        public void Show(PromoConfiguration config, string placement = null, Action onClose = null, Action onCTA = null, Action onShown = null, int closeDelaySeconds = 0)
         {
             _placement = placement;
+            // Second of playback at which the close button appears; 0 = when the video ends.
+            _closeDelaySeconds = Mathf.Max(0, closeDelaySeconds);
 
             if (config == null)
             {
@@ -421,7 +424,12 @@ namespace AMZNGoDSDK.Runtime
                 double duration = _videoPlayer.Duration;
                 if (duration > 0)
                 {
-                    int remaining = Mathf.Max(0, Mathf.CeilToInt((float)(duration - _videoPlayer.CurrentTime)));
+                    // Early close ("10s_cross"): count down to that second instead of the end.
+                    // A video shorter than the delay keeps the close button at its end.
+                    double target = _closeDelaySeconds > 0 && _closeDelaySeconds < duration
+                        ? _closeDelaySeconds
+                        : duration;
+                    int remaining = Mathf.Max(0, Mathf.CeilToInt((float)(target - _videoPlayer.CurrentTime)));
                     if (_closeCountdownText != null)
                         _closeCountdownText.text = remaining.ToString();
 

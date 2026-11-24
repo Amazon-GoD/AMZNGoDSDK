@@ -318,6 +318,71 @@ namespace AMZNGoDSDK.Runtime.Tests
             Assert.That(error, Does.Contain("must contain a Packages array or a Videos array"));
         }
 
+        // ---------- "10s_cross": close button at the 10th second ----------
+
+        [TestCase("\"yes\"", true)]
+        [TestCase("\"YES\"", true)]
+        [TestCase(" \"yes\" ", true)]
+        [TestCase("true", true)]
+        [TestCase("1", true)]
+        [TestCase("\"no\"", false)]
+        [TestCase("false", false)]
+        [TestCase("0", false)]
+        [TestCase("\"\"", false)]
+        [TestCase("null", false)]
+        public void TryParse_EarlyCloseField_ReadFromCreativeRoot(string value, bool expected)
+        {
+            string json = "{\"10s_cross\":" + value + ",\"Weight\":1.0,\"Videos\":[{\"Title\":\"A\",\"VideoUrl\":\"https://cdn.example.com/a.mp4\"}]}";
+
+            bool ok = CrossPromoConfigResolver.TryParse(json, "com.any", false, out var config, out _, out var error);
+
+            Assert.IsTrue(ok, error);
+            Assert.AreEqual(expected, config.EarlyCloseEnabled);
+            Assert.AreEqual(expected ? PromosConfigurationInfo.EarlyCloseDelaySeconds : 0, config.CloseDelaySeconds);
+            Assert.AreEqual(1, config.Videos.Count);
+        }
+
+        [Test]
+        public void TryParse_EarlyCloseFieldAfterVideos_StillRead()
+        {
+            string json = "{\"Videos\":[{\"Title\":\"A\",\"VideoUrl\":\"https://cdn.example.com/a.mp4\"}],\"10s_cross\":\"yes\"}";
+
+            bool ok = CrossPromoConfigResolver.TryParse(json, "com.any", false, out var config, out _, out var error);
+
+            Assert.IsTrue(ok, error);
+            Assert.IsTrue(config.EarlyCloseEnabled);
+        }
+
+        [Test]
+        public void TryParse_NoEarlyCloseField_CloseButtonStaysAtVideoEnd()
+        {
+            bool ok = CrossPromoConfigResolver.TryParse(CreativeJson, "com.any", false, out var config, out _, out var error);
+
+            Assert.IsTrue(ok, error);
+            Assert.IsFalse(config.EarlyCloseEnabled);
+            Assert.AreEqual(0, config.CloseDelaySeconds);
+        }
+
+        [Test]
+        public void TryParse_EarlyCloseFieldInsideCreative_IsNotTheRootFlag()
+        {
+            string json = "{\"Videos\":[{\"Title\":\"A\",\"VideoUrl\":\"https://cdn.example.com/a.mp4\",\"10s_cross\":\"yes\"}]}";
+
+            bool ok = CrossPromoConfigResolver.TryParse(json, "com.any", false, out var config, out _, out var error);
+
+            Assert.IsTrue(ok, error);
+            Assert.IsFalse(config.EarlyCloseEnabled);
+        }
+
+        [Test]
+        public void Copy_KeepsEarlyCloseFlag()
+        {
+            string json = "{\"10s_cross\":\"yes\",\"Videos\":[{\"Title\":\"A\",\"VideoUrl\":\"https://cdn.example.com/a.mp4\"}]}";
+            CrossPromoConfigResolver.TryParse(json, "com.any", false, out var config, out _, out _);
+
+            Assert.IsTrue(config.Copy().EarlyCloseEnabled);
+        }
+
         [Test]
         public void TryParse_FailureLeavesOutputsNull()
         {

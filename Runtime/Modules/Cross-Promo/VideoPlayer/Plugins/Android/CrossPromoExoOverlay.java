@@ -40,7 +40,8 @@ import com.unity3d.player.UnityPlayer;
  *
  * <p>The overlay is added on top of Unity's view via {@code addContentView}. It shows the
  * video, a CTA button (appears after {@code ctaDelaySeconds}), a close button (appears once
- * the video has finished) and a countdown of the remaining seconds.</p>
+ * the video has finished, or at {@code closeDelaySeconds} of playback when that is set) and a
+ * countdown of the seconds left until the close button.</p>
  *
  * <p>All analytics / tracking / redirect / cooldown logic lives on the C# side; this class
  * only forwards user/playback events via {@code UnityPlayer.UnitySendMessage}:</p>
@@ -68,6 +69,9 @@ public class CrossPromoExoOverlay implements Player.Listener {
 
     private boolean completed;
 
+    /** Playback position (ms) at which the close button appears; 0 = only when the video ends. */
+    private long closeAfterMs;
+
     /** Parent the overlay is attached to (decor view, or content view on fallback). */
     private ViewGroup overlayParent;
     /** Keeps the overlay on top if the game re-adds / re-orders its own views. */
@@ -91,6 +95,17 @@ public class CrossPromoExoOverlay implements Player.Listener {
      * @param startMuted      whether playback starts muted
      */
     public void show(String url, String ctaText, int ctaDelaySeconds, boolean startMuted) {
+        show(url, ctaText, ctaDelaySeconds, startMuted, 0);
+    }
+
+    /**
+     * @param closeDelaySeconds second of playback at which the close button appears; 0 keeps it
+     *                          hidden until the video ends. A video shorter than the delay shows
+     *                          the button at its end, as before.
+     */
+    public void show(String url, String ctaText, int ctaDelaySeconds, boolean startMuted,
+                     int closeDelaySeconds) {
+        closeAfterMs = closeDelaySeconds > 0 ? closeDelaySeconds * 1000L : 0L;
         final Activity activity = UnityPlayer.currentActivity;
         if (activity == null) {
             sendToUnity("OnExoOverlayError", "No current activity");
@@ -373,26 +388,48 @@ public class CrossPromoExoOverlay implements Player.Listener {
 
                 long duration = player.getDuration();
                 long position = player.getCurrentPosition();
-                if (duration > 0) {
-                    int remaining = (int) Math.ceil((duration - position) / 1000.0);
+
+                // The countdown runs to the early-close point when one is set and the video is
+                // long enough (or its duration is not known yet), otherwise to the end. It ticks
+                // on the playback position, so it stops while the video is paused or buffering.
+                boolean earlyClose = closeAfterMs > 0 && (duration <= 0 || closeAfterMs < duration);
+                long target = earlyClose ? closeAfterMs : duration;
+                long nextDelay = 250L;
+
+                if (target > 0) {
+                    long left = target - position;
+                    if (earlyClose && left <= 0) {
+                        // Early close reached: the video keeps playing, the tick is no longer needed.
+                        showCloseButton();
+                        return;
+                    }
+
+                    int remaining = (int) Math.ceil(left / 1000.0);
                     if (remaining < 0) remaining = 0;
                     countdownText.setText(String.valueOf(remaining));
+
+                    // Land on the early-close point instead of up to 250 ms after it.
+                    if (earlyClose && left < nextDelay) nextDelay = Math.max(left, 16L);
                 }
 
                 if (handler != null && !completed) {
-                    handler.postDelayed(this, 250L);
+                    handler.postDelayed(this, nextDelay);
                 }
             }
         };
         handler.post(countdownTick);
     }
 
+    private void showCloseButton() {
+        if (countdownText != null) countdownText.setVisibility(View.GONE);
+        if (closeButton != null) closeButton.setVisibility(View.VISIBLE);
+    }
+
     private void onPlaybackEnded() {
         if (completed) return;
         completed = true;
 
-        if (countdownText != null) countdownText.setVisibility(View.GONE);
-        if (closeButton != null) closeButton.setVisibility(View.VISIBLE);
+        showCloseButton();
         if (ctaClickCatcher != null) ctaClickCatcher.setVisibility(View.VISIBLE);
 
         sendToUnity("OnExoOverlayCompleted", "");
