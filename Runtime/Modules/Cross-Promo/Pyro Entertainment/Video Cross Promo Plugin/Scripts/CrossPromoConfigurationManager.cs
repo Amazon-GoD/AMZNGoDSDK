@@ -27,6 +27,22 @@ namespace AMZNGoDSDK.Runtime
             [Range(0f, 1f)]
             public float Weight;
             public List<PromoConfiguration> Videos = new();
+
+            /// <summary>Second of playback at which the close button appears when the early close is on.</summary>
+            public const int EarlyCloseDelaySeconds = 10;
+
+            /// <summary>
+            /// Root <c>"10s_cross"</c> flag of the creative JSON: the video close button appears at
+            /// <see cref="EarlyCloseDelaySeconds"/> instead of the end of the video. Filled by
+            /// <see cref="CrossPromoConfigResolver"/>: JsonUtility cannot map a field name that
+            /// starts with a digit.
+            /// </summary>
+            [NonSerialized]
+            public bool EarlyCloseEnabled;
+
+            /// <summary>Close button delay in seconds of playback; 0 means "when the video ends".</summary>
+            public int CloseDelaySeconds => EarlyCloseEnabled ? EarlyCloseDelaySeconds : 0;
+
             [System.NonSerialized]
             private List<PromoConfiguration> _masterVideos = null;
             [NonSerialized]
@@ -40,6 +56,7 @@ namespace AMZNGoDSDK.Runtime
                 var confInfo = new PromosConfigurationInfo();
                 confInfo._positionRotation = PositionRotation.CopyLayout();
                 confInfo.Weight = Weight;
+                confInfo.EarlyCloseEnabled = EarlyCloseEnabled;
                 confInfo.Videos.AddRange(Videos);
                 confInfo._masterVideos = _masterVideos?.Select(v => v.Copy()).ToList();
                 return confInfo;

@@ -63,8 +63,11 @@ namespace AMZNGoDSDK.Runtime
         /// Shows the native overlay for the given promo. <paramref name="onCompleted"/> fires when
         /// the video reaches its end (used for rewarded). <paramref name="onClose"/> fires when the
         /// user closes the overlay (or on a non-recoverable error / unsupported platform).
+        /// <paramref name="closeDelaySeconds"/>: second of playback at which the close button
+        /// appears; 0 keeps it hidden until the video ends. Closing before the end does not
+        /// fire <paramref name="onCompleted"/>.
         /// </summary>
-        public void Show(PromoConfiguration config, string placement, Action onClose, Action onCTA, Action onCompleted, Action onShown = null)
+        public void Show(PromoConfiguration config, string placement, Action onClose, Action onCTA, Action onCompleted, Action onShown = null, int closeDelaySeconds = 0)
         {
             _started = false;
             _errorReported = false;
@@ -115,7 +118,7 @@ namespace AMZNGoDSDK.Runtime
 
                 _native = new AndroidJavaObject(NativeClass);
                 _native.Call("init", gameObject.name);
-                _native.Call("show", url, ctaText, ctaDelay, false);
+                _native.Call("show", url, ctaText, ctaDelay, false, Mathf.Max(0, closeDelaySeconds));
 
                 // Сторож зависшего показа: ждём первого кадра, иначе load_timeout.
                 StartLoadTimeout();

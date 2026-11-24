@@ -623,11 +623,35 @@ namespace AMZNGoDSDK.Editor
                             "В рантайме меняется через AmznGoDSDKCore.Instance.SetAppLovinBannerPosition."),
                             _currentSettings.AppLovin.BannerPosition);
 
+                    GUILayout.Space(6);
+                    EditorGUILayout.LabelField("Banner Sources", EditorStyles.miniBoldLabel);
+
+                    _currentSettings.AppLovin.CrossPromoBannerDisabled = !EditorGUILayout
+                        .Toggle(new GUIContent("Cross-Promo Banner",
+                            "Показывать в слоте баннера креатив кросс-промо. Если выключено, баннер MAX показывается сразу, " +
+                            "без ожидания капов. В рантайме меняется через " +
+                            "AmznGoDSDKCore.Instance.SetBannerProviderEnabled(BannerProvider.CrossPromo, ...)."),
+                            !_currentSettings.AppLovin.CrossPromoBannerDisabled);
+
                     _currentSettings.AppLovin.BannerFallbackDisabled = !EditorGUILayout
-                        .Toggle(new GUIContent("Banner Fallback",
-                            "Заменять баннер кросс-промо баннером MAX после исчерпания капов. Если выключено, остаётся баннер кросс-промо. " +
-                            "В рантайме меняется через AmznGoDSDKCore.Instance.SetAppLovinBannerFallbackEnabled."),
+                        .Toggle(new GUIContent("AppLovin Banner",
+                            "Показывать в слоте баннера баннер MAX: после исчерпания капов кросс-промо либо сразу, " +
+                            "если баннер кросс-промо выключен. Если выключено, остаётся баннер кросс-промо. " +
+                            "В рантайме меняется через AmznGoDSDKCore.Instance.SetBannerProviderEnabled(BannerProvider.AppLovin, ...)."),
                             !_currentSettings.AppLovin.BannerFallbackDisabled);
+
+                    bool crossPromoBannerOn = !_currentSettings.AppLovin.CrossPromoBannerDisabled;
+                    bool appLovinBannerOn = !_currentSettings.AppLovin.BannerFallbackDisabled;
+                    if (crossPromoBannerOn && appLovinBannerOn)
+                        EditorGUILayout.HelpBox("Сначала баннер кросс-промо, после исчерпания капов — баннер MAX.", MessageType.None);
+                    else if (crossPromoBannerOn)
+                        EditorGUILayout.HelpBox("Только баннер кросс-промо, MAX в слоте баннера не используется.", MessageType.None);
+                    else if (!appLovinBannerOn)
+                        EditorGUILayout.HelpBox("Оба источника выключены: слот баннера останется пустым.", MessageType.Warning);
+                    else if (string.IsNullOrWhiteSpace(_currentSettings.AppLovin.BannerAdUnitId))
+                        EditorGUILayout.HelpBox("Баннер кросс-промо выключен, но Banner Ad Unit пуст: слот баннера останется пустым.", MessageType.Warning);
+                    else
+                        EditorGUILayout.HelpBox("Баннер MAX показывается сразу, баннер кросс-промо не используется.", MessageType.None);
 
                     GUILayout.Space(6);
                     EditorGUILayout.LabelField("MAX Placements", EditorStyles.miniBoldLabel);

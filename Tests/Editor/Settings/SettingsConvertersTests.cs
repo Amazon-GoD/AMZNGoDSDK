@@ -76,10 +76,12 @@ namespace AMZNGoDSDK.Editor.Tests
 
             Assert.AreEqual(Runtime.AppLovinBannerPosition.BottomCenter, runtime.AppLovin.BannerPosition);
             Assert.IsFalse(runtime.AppLovin.BannerFallbackDisabled);
+            Assert.IsFalse(runtime.AppLovin.CrossPromoBannerDisabled);
 
             var editor = SdkSettingsManager.ConvertToEditorSettings(runtime);
             Assert.AreEqual(Runtime.AppLovinBannerPosition.BottomCenter, editor.AppLovin.BannerPosition);
             Assert.IsFalse(editor.AppLovin.BannerFallbackDisabled);
+            Assert.IsFalse(editor.AppLovin.CrossPromoBannerDisabled);
         }
 
         // Subscription banner close button delay: 4 s for configs saved without the field, 0 is a

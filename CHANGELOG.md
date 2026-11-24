@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **`10s_cross` in the creative JSON.** A root field next to `Videos`:
+  `"10s_cross": "yes"` shows the close button of the cross-promo video at the
+  10th second of playback (interstitial and rewarded); `"no"` or no field keeps
+  it at the end of the video. A video shorter than 10 seconds keeps the button
+  at its end. Closing a rewarded video before the end gives no reward. The
+  field is read from the creative JSON only, not from the master JSON.
+- **SDK Settings → AppLovin MAX → Banner Sources.** Two checkboxes,
+  `Cross-Promo Banner` and `AppLovin Banner` (the former `Banner Fallback`).
+  With `Cross-Promo Banner` off the MAX banner is shown from the start, without
+  waiting for the cross-promo caps. Old configs keep both sources on.
+
 ## [1.0.13] - 2026-11-11
 
 No backend changes. Existing integrations behave as in 1.0.12.
