@@ -66,6 +66,10 @@ namespace AMZNGoDSDK.Editor
                         "Assets/AMZNGoDSDKGenerated/Resources/AMZNGoDSDK/SubscriptionBanners.asset"
                     },
                     ManagedAssemblies = new[] { "AMZNGoDSDK.Module.InAppPurchase" },
+                    AndroidOwnedJavaTypes = new[]
+                    {
+                        "com.amzngod.sdk.iap.AmznGoDIapBridge"
+                    },
                 },
                 new ModuleBuildArtifactSpec
                 {

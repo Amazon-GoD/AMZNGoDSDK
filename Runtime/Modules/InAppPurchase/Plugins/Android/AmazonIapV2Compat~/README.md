@@ -30,6 +30,6 @@ SDK="C:/Program Files/Unity/Hub/Editor/2022.3.60f1/Editor/Data/PlaybackEngines/A
 
 ## Когда шим можно выбросить
 
-Как только C#-биндинг переведут с легаси-плагина (`AmazonIapV2*.jar` + `libAmazonIapV2Bridge.so`,
-только 32-бит, Amazon его больше не поддерживает) на прямые вызовы
+Как только C#-биндинг переведут с легаси-плагина (`AmazonIapV2*.jar`, Amazon его больше не
+поддерживает; 32-битный `libAmazonIapV2Bridge.so` уже заменён на `AmznGoDIapBridge.java`) на прямые вызовы
 `com.amazon.device.iap.PurchasingService` через `AndroidJavaClass` / `AndroidJavaProxy`.
