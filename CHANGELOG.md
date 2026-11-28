@@ -7,6 +7,32 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **Cross-promo creatives that sell an in-app product.** A creative in the
+  creative JSON may carry `IapSku`. A game that sells products of its own
+  through cross-promo sets `CrossPromoModule.IapPromoEnabled` and three hooks:
+  `IapPromoClickHandler` (start the purchase), `IapSkuOwnedPredicate` and
+  `IapSkuAvailablePredicate`. A click on such a creative (video, ExoPlayer
+  overlay or banner) then starts the purchase instead of opening `RedirectUrl`;
+  click tracking is unchanged. A creative whose SKU is owned leaves the pool,
+  at config load and whenever the game calls `RefreshPromoFilter()`. Without
+  the flag and hooks, and for creatives without `IapSku`, nothing changes.
+- `CrossPromoModule.OnPromoPoolChanged`, `HideVideoPromo()`, and
+  `PromosConfigurationInfo.PoolCount` / `IsInPool` / `ForEachVideo`.
+- `AmznGoDSDKCore.Add/RemoveIAPPurchaseCompleteCallback` and
+  `Add/RemoveIAPPurchaseFailedCallback`.
+
+### Fixed
+
+- **Purchase listeners added with `Add*` were lost when `Set*` was called.**
+  `InAppPurchaseModule.AddPurchaseCompleteCallback` / `AddPurchaseFailedCallback`
+  shared a delegate with the single-slot `Set*` callbacks, which overwrite it.
+  They are kept in lists of their own now.
+- The cross-promo banner drops the pictures of creatives that left the pool
+  after it loaded (installed app, owned product) instead of showing them until
+  the next session.
+
 ## [1.0.14] - 2026-11-24
 
 No backend changes. Games need no code changes; existing configs behave as in

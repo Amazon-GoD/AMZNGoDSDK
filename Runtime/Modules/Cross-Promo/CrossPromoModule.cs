@@ -210,6 +210,7 @@ namespace AMZNGoDSDK.Runtime
                 OnConfigLoaded = null;
                 OnBannerFuncsUpdated = null;
                 OnBannerProviderChanged = null;
+                OnPromoPoolChanged = null;
             }
         }
 
@@ -344,22 +345,17 @@ namespace AMZNGoDSDK.Runtime
 
             if (!hasFocus || !Enabled || _crossPromoConfig == null) return;
 
-            int before = _crossPromoConfig.Videos?.Count ?? 0;
+            int before = _crossPromoConfig.PoolCount;
             Debug.Log($"[CrossPromoFilter] focus: running filter, ownPackage='{Application.identifier}', videos={before}");
             _crossPromoConfig.RemoveInstalledOrSelfPromo(Application.identifier);
-            int after = _crossPromoConfig.Videos?.Count ?? 0;
+            int after = _crossPromoConfig.PoolCount;
             Debug.Log($"[CrossPromoFilter] focus: done, videos {before} → {after}");
             if (before == after) return;
 
             // Если предзагруженное видео больше не разрешено, сбрасываем префилл и
             // подтягиваем следующее допустимое.
-            if (_preloadedConfig != null && (_crossPromoConfig.Videos == null
-                || !_crossPromoConfig.Videos.Exists(v => v.Title == _preloadedConfig.Title)))
-            {
-                DisposePreloadPlayer();
-                _preloadedConfig = null;
-                PreloadNextVideo();
-            }
+            DropStalePreload();
+            RaisePromoPoolChanged();
         }
 
         private void DisposePreloadPlayer()
@@ -632,6 +628,171 @@ namespace AMZNGoDSDK.Runtime
                 Debug.LogError($"[CrossPromoModule] Exception in OnBannerProviderChanged listener: {ex}");
             }
         }
+
+        #region IAP promo mode
+
+        /// <summary>
+        /// Switches creatives that carry an <see cref="PromoConfiguration.IapSku"/> from "open the
+        /// store page" to "buy the in-app product". Off by default: with the flag off, or for a
+        /// creative without a SKU, a click behaves exactly as before.
+        /// </summary>
+        public static bool IapPromoEnabled { get; set; }
+
+        /// <summary>
+        /// Starts the purchase for a clicked creative. Supplied by the game: the SDK does not
+        /// know what the product unlocks or where to take the player afterwards.
+        /// </summary>
+        public static Action<PromoConfiguration> IapPromoClickHandler { get; set; }
+
+        /// <summary>Whether the player already owns a SKU. Supplied by the game.</summary>
+        public static Func<string, bool> IapSkuOwnedPredicate { get; set; }
+
+        /// <summary>
+        /// Whether this build can sell a SKU at all. Supplied by the game. The remote config is
+        /// shared between app versions, so a creative may carry a SKU this build has no content
+        /// for — such a creative keeps opening the store page.
+        /// </summary>
+        public static Func<string, bool> IapSkuAvailablePredicate { get; set; }
+
+        /// <summary>Raised after the pool of creatives was re-filtered outside a config load.</summary>
+        public static event Action OnPromoPoolChanged;
+
+        /// <summary>True when a click on this creative buys an in-app product.</summary>
+        public static bool IsIapPromo(PromoConfiguration config)
+        {
+            if (!IapPromoEnabled
+                || IapPromoClickHandler == null
+                || config == null
+                || string.IsNullOrWhiteSpace(config.IapSku))
+                return false;
+
+            if (IapSkuAvailablePredicate == null)
+                return true;
+
+            try
+            {
+                return IapSkuAvailablePredicate(config.IapSku);
+            }
+            catch (Exception e)
+            {
+                Debug.LogWarning($"[CrossPromoModule] IapSkuAvailablePredicate threw for '{config.IapSku}': {e.Message}");
+                return false;
+            }
+        }
+
+        /// <summary>
+        /// Ownership hides a creative regardless of the mode flag: once the product is bought,
+        /// advertising it again is wrong whichever way the click would have gone.
+        /// </summary>
+        public static bool IsOwnedIapPromo(PromoConfiguration config)
+        {
+            if (config == null || string.IsNullOrWhiteSpace(config.IapSku) || IapSkuOwnedPredicate == null)
+                return false;
+
+            try
+            {
+                return IapSkuOwnedPredicate(config.IapSku);
+            }
+            catch (Exception e)
+            {
+                Debug.LogWarning($"[CrossPromoModule] IapSkuOwnedPredicate threw for '{config.IapSku}': {e.Message}");
+                return false;
+            }
+        }
+
+        /// <summary>
+        /// The single place a click leaves the creative: either the purchase (IAP promo mode)
+        /// or the store page. Click tracking is the caller's job and is identical for both.
+        /// </summary>
+        public static void OpenPromoTarget(PromoConfiguration config)
+        {
+            if (config == null)
+                return;
+
+            if (IsIapPromo(config))
+            {
+                Debug.Log($"[CrossPromoModule] IAP promo click: title='{config.Title}', sku='{config.IapSku}'");
+
+                try
+                {
+                    IapPromoClickHandler(config);
+                }
+                catch (Exception e)
+                {
+                    Debug.LogError($"[CrossPromoModule] IapPromoClickHandler threw: {e}");
+                }
+
+                return;
+            }
+
+            if (!string.IsNullOrWhiteSpace(config.RedirectUrl))
+                Application.OpenURL(config.RedirectUrl);
+        }
+
+        /// <summary>
+        /// Re-runs the ownership/installed filter over the loaded config. Call it when ownership
+        /// changes: the purchase lands after the config was fetched, and the entitlement
+        /// snapshot from the store may arrive later than the config too.
+        /// </summary>
+        public void RefreshPromoFilter()
+        {
+            if (!Enabled || _crossPromoConfig == null)
+                return;
+
+            int before = _crossPromoConfig.PoolCount;
+            _crossPromoConfig.RemoveInstalledOrSelfPromo(Application.identifier);
+            int after = _crossPromoConfig.PoolCount;
+            Debug.Log($"[CrossPromoFilter] refresh: videos {before} → {after}");
+
+            if (before == after)
+                return;
+
+            DropStalePreload();
+            RaisePromoPoolChanged();
+        }
+
+        private static void RaisePromoPoolChanged()
+        {
+            try
+            {
+                OnPromoPoolChanged?.Invoke();
+            }
+            catch (Exception ex)
+            {
+                // A throwing listener must not break the filter that raised the event.
+                Debug.LogError($"[CrossPromoModule] Exception in OnPromoPoolChanged listener: {ex}");
+            }
+        }
+
+        /// <summary>Closes the video that is on screen, if any. The show's onClose still fires.</summary>
+        public void HideVideoPromo()
+        {
+            if (_videoOverlay != null && _videoOverlay.IsVisible)
+                _videoOverlay.Hide();
+
+            if (_exoOverlay != null && _exoOverlay.IsVisible)
+                _exoOverlay.Hide();
+        }
+
+        /// <summary>
+        /// A creative that fell out of the pool may still be the one warmed up for the next
+        /// show; dropping it lets the next allowed one be preloaded instead.
+        /// </summary>
+        private void DropStalePreload()
+        {
+            if (_preloadedConfig == null || _crossPromoConfig == null)
+                return;
+
+            if (_crossPromoConfig.Videos != null
+                && _crossPromoConfig.Videos.Exists(v => v.Title == _preloadedConfig.Title))
+                return;
+
+            DisposePreloadPlayer();
+            _preloadedConfig = null;
+            PreloadNextVideo();
+        }
+
+        #endregion
 
         public void TrackImpression(string paidAppId) => TrackImpression(paidAppId, null);
 

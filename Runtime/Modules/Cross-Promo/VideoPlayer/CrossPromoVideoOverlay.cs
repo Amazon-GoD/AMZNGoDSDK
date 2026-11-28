@@ -564,10 +564,10 @@ namespace AMZNGoDSDK.Runtime
             {
                 module.StartCoroutine(TrackThenOpen(config));
             }
-            else if (!string.IsNullOrWhiteSpace(config.RedirectUrl))
+            else
             {
                 // Модуля нет — тап всё равно не должен пропасть.
-                Application.OpenURL(config.RedirectUrl);
+                CrossPromoModule.OpenPromoTarget(config);
             }
 
             OnCTAClick?.Invoke();
@@ -597,8 +597,7 @@ namespace AMZNGoDSDK.Runtime
             if (!trackingDone)
                 Debug.LogWarning($"[CrossPromoVideoOverlay] Click tracking still in flight after {ClickTrackingTimeoutSeconds}s — opening store, tracking continues in background");
 
-            if (!string.IsNullOrWhiteSpace(config.RedirectUrl))
-                Application.OpenURL(config.RedirectUrl);
+            CrossPromoModule.OpenPromoTarget(config);
         }
 
         private static IEnumerator RunClickTracking(PromoConfiguration config, Action onDone)

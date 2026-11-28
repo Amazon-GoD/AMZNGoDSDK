@@ -461,8 +461,7 @@ namespace AMZNGoDSDK.Runtime
                 // громкая, а Adjust-клик всё же пытаемся отправить best-effort.
                 Debug.LogError("[CrossPromo] CrossPromoModule.Instance is null — клик НЕ отправлен на бэкенд! Открываю стор best-effort.");
                 StartCoroutine(SendExternalClickTracking(config));
-                if (!string.IsNullOrWhiteSpace(config.RedirectUrl))
-                    Application.OpenURL(config.RedirectUrl);
+                CrossPromoModule.OpenPromoTarget(config);
             }
         }
 
@@ -490,8 +489,7 @@ namespace AMZNGoDSDK.Runtime
             if (!backendDone || !externalDone)
                 Debug.LogWarning($"[CrossPromoExoNativeOverlay] Click tracking still in flight after {ClickTrackingTimeoutSeconds}s — opening store, tracking continues in background");
 
-            if (!string.IsNullOrWhiteSpace(config.RedirectUrl))
-                Application.OpenURL(config.RedirectUrl);
+            CrossPromoModule.OpenPromoTarget(config);
         }
 
         private static IEnumerator RunClickTracking(IEnumerator tracking, Action onDone)

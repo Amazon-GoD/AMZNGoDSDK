@@ -782,6 +782,34 @@ namespace AMZNGoDSDK.Runtime
         }
 
         /// <summary>
+        /// Adds a purchase listener next to the single Set* callback. Several parts of a game
+        /// can listen this way without replacing one another.
+        /// </summary>
+        public void AddIAPPurchaseCompleteCallback(Action<string> callback)
+        {
+            if (_inAppPurchaseModule != null)
+                _inAppPurchaseModule.AddPurchaseCompleteCallback(callback);
+        }
+
+        public void RemoveIAPPurchaseCompleteCallback(Action<string> callback)
+        {
+            if (_inAppPurchaseModule != null)
+                _inAppPurchaseModule.RemovePurchaseCompleteCallback(callback);
+        }
+
+        public void AddIAPPurchaseFailedCallback(Action<string> callback)
+        {
+            if (_inAppPurchaseModule != null)
+                _inAppPurchaseModule.AddPurchaseFailedCallback(callback);
+        }
+
+        public void RemoveIAPPurchaseFailedCallback(Action<string> callback)
+        {
+            if (_inAppPurchaseModule != null)
+                _inAppPurchaseModule.RemovePurchaseFailedCallback(callback);
+        }
+
+        /// <summary>
         /// Показать баннер подписки <paramref name="sku"/> с картинкой плейсмента
         /// <paramref name="placement"/> (SDK Settings → In-App Purchase → Subscription Banner).
         /// SKU не указан — включённые подписки из SDK Settings идут по кругу (уже оформленные
@@ -850,6 +878,10 @@ namespace AMZNGoDSDK.Runtime
         public void RemoveIAPPeriodStartedListener(Action<IapPeriodStarted> listener) { }
         public void SetIAPPurchaseCompleteCallback(Action<string> callback) { }
         public void SetIAPPurchaseFailedCallback(Action<string> callback) { }
+        public void AddIAPPurchaseCompleteCallback(Action<string> callback) { }
+        public void RemoveIAPPurchaseCompleteCallback(Action<string> callback) { }
+        public void AddIAPPurchaseFailedCallback(Action<string> callback) { }
+        public void RemoveIAPPurchaseFailedCallback(Action<string> callback) { }
         public bool ShowSubBanner(string sku = null, string placement = null, Action<bool> onClosed = null) => false;
         public bool ShowSubBanner(params (string sku, string placement)[] banners) => false;
         public bool ShowSubBanner(Action<bool> onClosed, params (string sku, string placement)[] banners) => false;

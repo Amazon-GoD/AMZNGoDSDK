@@ -85,6 +85,7 @@ namespace AMZNGoDSDK.Runtime
 
             CrossPromoModule.OnConfigLoaded += OnModuleConfigLoaded;
             CrossPromoModule.OnBannerFuncsUpdated += OnModuleBannerFuncsUpdated;
+            CrossPromoModule.OnPromoPoolChanged += OnModulePromoPoolChanged;
         }
 
         private void OnEnable()
@@ -112,6 +113,7 @@ namespace AMZNGoDSDK.Runtime
         {
             CrossPromoModule.OnConfigLoaded -= OnModuleConfigLoaded;
             CrossPromoModule.OnBannerFuncsUpdated -= OnModuleBannerFuncsUpdated;
+            CrossPromoModule.OnPromoPoolChanged -= OnModulePromoPoolChanged;
             HideAppLovinBanner();
             SetCrossPromoVisible(false);
             ReportProvider(BannerProvider.None);
@@ -209,8 +211,14 @@ namespace AMZNGoDSDK.Runtime
                 if (!isActiveAndEnabled)
                     yield break;
 
-                // Вложенный IEnumerator останавливается вместе с основной корутиной.
-                yield return DownloadBannerSprite(_bannerConfigurations[_nextDownloadIndex]);
+                // A creative that left the pool since the snapshot (its product was bought,
+                // its app got installed) is not worth downloading.
+                if (!IsDropped(_bannerConfigurations[_nextDownloadIndex]))
+                {
+                    // Вложенный IEnumerator останавливается вместе с основной корутиной.
+                    yield return DownloadBannerSprite(_bannerConfigurations[_nextDownloadIndex]);
+                }
+
                 _nextDownloadIndex++;
             }
 
@@ -226,6 +234,49 @@ namespace AMZNGoDSDK.Runtime
             if (!isActiveAndEnabled) return;
             if (!_crossPromoVisible) return;
             _rotationCoroutine = StartCoroutine(GifCor());
+        }
+
+        /// <summary>
+        /// Out of the pool for good, as opposed to merely resting on a cooldown or show cap:
+        /// its product is owned, or the filter removed it from the full pool.
+        /// </summary>
+        private bool IsDropped(PromoConfiguration config)
+        {
+            if (config == null)
+                return false;
+
+            return CrossPromoModule.IsOwnedIapPromo(config)
+                   || (_currentConfig != null && !_currentConfig.IsInPool(config.Title));
+        }
+
+        /// <summary>
+        /// The pool shrank after the banner images were loaded (a product was bought, an app
+        /// was installed): the banners of the creatives that left go too.
+        /// </summary>
+        private void OnModulePromoPoolChanged()
+        {
+            int removed = bannerDataList.RemoveAll(data => data.config != null && IsDropped(data.config));
+
+            if (removed == 0)
+                return;
+
+            _lastShownIndex = -1;
+            _currentBannerIndex = 0;
+
+            if (bannerDataList.Count == 0)
+            {
+                StopRotation();
+
+                // Nothing left to show; the last picture must not stay on screen.
+                if (adImage != null)
+                    adImage.sprite = null;
+            }
+            else
+            {
+                ShowBanner();
+            }
+
+            RefreshBannerUI();
         }
 
         private void StopRotation()
@@ -370,7 +421,9 @@ namespace AMZNGoDSDK.Runtime
             if (!backendDone || !externalDone)
                 Debug.LogWarning($"[CrossPromoBanner] Click tracking still in flight after {ClickTrackingTimeoutSeconds}s — continuing redirect, tracking continues in background.");
 
-            if (!string.IsNullOrWhiteSpace(data.redirectUrl))
+            if (CrossPromoModule.IsIapPromo(data.config))
+                CrossPromoModule.OpenPromoTarget(data.config);
+            else if (!string.IsNullOrWhiteSpace(data.redirectUrl))
                 Application.OpenURL(data.redirectUrl);
             else
                 onClose?.Invoke();

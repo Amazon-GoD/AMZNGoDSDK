@@ -192,6 +192,28 @@ namespace AMZNGoDSDK.Runtime
             }
 
             /// <summary>
+            /// Size of the full pool: every creative that may still be shown this session,
+            /// including those the working list leaves out for now (cooldown, show cap).
+            /// </summary>
+            public int PoolCount => (_masterVideos ?? Videos)?.Count ?? 0;
+
+            /// <summary>Whether a creative is still in the full pool (see <see cref="PoolCount"/>).</summary>
+            public bool IsInPool(string title) =>
+                (_masterVideos ?? Videos)?.Exists(v => v.Title == title) ?? false;
+
+            /// <summary>
+            /// Visits every creative in both the full pool and the working list. The working
+            /// list is rebuilt from copies of the pool, so a change made to its items alone is
+            /// lost on the next show; a change made here lasts.
+            /// </summary>
+            public void ForEachVideo(Action<PromoConfiguration> action)
+            {
+                if (action == null) return;
+                _masterVideos?.ForEach(action);
+                Videos?.ForEach(action);
+            }
+
+            /// <summary>
             /// Убирает из активного и master-списка видео, чей AppPackageName содержит
             /// собственный bundle id донора либо установленный на устройстве пакет.
             /// Безопасно вызывать повторно (например, при возврате в приложение после
@@ -202,6 +224,8 @@ namespace AMZNGoDSDK.Runtime
                 _ = PositionRotation;
                 string MatchReason(PromoConfiguration v)
                 {
+                    if (v != null && CrossPromoModule.IsOwnedIapPromo(v))
+                        return $"owned iap ({v.IapSku})";
                     if (v?.AppPackageName == null) return null;
                     foreach (var pkg in v.AppPackageName)
                     {
@@ -238,6 +262,8 @@ namespace AMZNGoDSDK.Runtime
             public string BannerUrl;
             public string TrackingUrl;
             public string RedirectUrl;
+            [Tooltip("Optional. SKU of an in-app product this creative sells. With CrossPromoModule.IapPromoEnabled a click starts that purchase instead of opening RedirectUrl, and the creative is hidden once the product is owned.")]
+            public string IapSku;
             [Tooltip("Adjust click tracker; GET on CTA / end-card (and banner) click. Query params campaign, adgroup, creative are appended from fields below.")]
             public string adjust_click_url;
             [Tooltip("Adjust impression tracker; GET when video or banner is shown.")]
@@ -313,6 +339,7 @@ namespace AMZNGoDSDK.Runtime
                     BannerUrl = BannerUrl,
                     TrackingUrl = TrackingUrl,
                     RedirectUrl = RedirectUrl,
+                    IapSku = IapSku,
                     adjust_click_url = adjust_click_url,
                     adjust_impression_url = adjust_impression_url,
                     campaign = campaign,

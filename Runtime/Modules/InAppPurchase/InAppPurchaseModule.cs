@@ -1285,16 +1285,33 @@ namespace AMZNGoDSDK.Runtime
         // Игровой обработчик — чужой код: его исключение не должно рвать обработку чеков,
         // применение снапшота и single-flight сверки (тот же принцип, что IAP-01 для аналитики).
 
+        // Add*-подписчики живут отдельно от Set*-слота: Set* перезаписывает делегат целиком,
+        // и подписчик, добавленный через Add*, раньше молча пропадал вместе с ним.
+        private readonly List<Action<string>> _purchaseCompleteListeners = new List<Action<string>>();
+        private readonly List<Action<string>> _purchaseFailedListeners = new List<Action<string>>();
+
         private void SafeInvokePurchaseComplete(string sku)
         {
             try { OnPurchaseComplete?.Invoke(sku); }
             catch (Exception e) { Debug.LogError($"[AMZNGoDSDK] OnPurchaseComplete handler threw: {e}"); }
+
+            foreach (Action<string> listener in _purchaseCompleteListeners.ToArray())
+            {
+                try { listener(sku); }
+                catch (Exception e) { Debug.LogError($"[AMZNGoDSDK] OnPurchaseComplete listener threw: {e}"); }
+            }
         }
 
         private void SafeInvokePurchaseFailed(string sku)
         {
             try { OnPurchaseFailedCallback?.Invoke(sku); }
             catch (Exception e) { Debug.LogError($"[AMZNGoDSDK] OnPurchaseFailed handler threw: {e}"); }
+
+            foreach (Action<string> listener in _purchaseFailedListeners.ToArray())
+            {
+                try { listener(sku); }
+                catch (Exception e) { Debug.LogError($"[AMZNGoDSDK] OnPurchaseFailed listener threw: {e}"); }
+            }
         }
 
         // --- Legacy-колбэки покупок (контракт сохранён) ---
@@ -1305,26 +1322,26 @@ namespace AMZNGoDSDK.Runtime
 
         public void AddPurchaseCompleteCallback(Action<string> callback)
         {
-            if (callback == null) return;
-            OnPurchaseComplete += callback;
+            if (callback == null || _purchaseCompleteListeners.Contains(callback)) return;
+            _purchaseCompleteListeners.Add(callback);
         }
 
         public void RemovePurchaseCompleteCallback(Action<string> callback)
         {
             if (callback == null) return;
-            OnPurchaseComplete -= callback;
+            _purchaseCompleteListeners.Remove(callback);
         }
 
         public void AddPurchaseFailedCallback(Action<string> callback)
         {
-            if (callback == null) return;
-            OnPurchaseFailedCallback += callback;
+            if (callback == null || _purchaseFailedListeners.Contains(callback)) return;
+            _purchaseFailedListeners.Add(callback);
         }
 
         public void RemovePurchaseFailedCallback(Action<string> callback)
         {
             if (callback == null) return;
-            OnPurchaseFailedCallback -= callback;
+            _purchaseFailedListeners.Remove(callback);
         }
 
         #endregion
