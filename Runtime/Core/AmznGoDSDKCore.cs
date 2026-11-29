@@ -891,6 +891,130 @@ namespace AMZNGoDSDK.Runtime
 
         #endregion
 
+        #region Mini-game hub
+
+        // Mini-games sold as in-app products from cross-promo creatives and from the hub
+        // screen. The game draws the hub and loads the games; the SDK sells them, remembers
+        // what is owned and reports the funnel.
+
+#if AMZN_CROSSPROMO_ENABLED && AMZN_IAP_ENABLED
+        private IapHubCoordinator IapHub => _crossPromoModule != null ? _crossPromoModule.IapHub : null;
+
+        /// <summary>What creatives of mini-games do this session: open the store or sell in-app.</summary>
+        public IapHubArm IapHubArm => IapHubCoordinator.Arm;
+
+        /// <summary>"iap_hub:iap" / "iap_hub:store", or null until the game has chosen.</summary>
+        public string IapHubGroup => IapHubCoordinator.Group;
+
+        /// <summary>
+        /// The game's switch between the old cross-promo (Store: a creative opens the store
+        /// page) and the new one (Iap: a creative with an IapSku sells its mini-game). Call it
+        /// once the choice is known, every session; it may be called before the SDK is up.
+        /// </summary>
+        public void SetIapHubArm(IapHubArm arm)
+        {
+            if (_crossPromoModule != null)
+                _crossPromoModule.SetIapHubArm(arm);
+            else
+                IapHubCoordinator.SetArm(arm);
+        }
+
+        /// <summary>The catalog is in the build and ownership is known. Until then nothing is sold.</summary>
+        public bool IsIapHubCatalogReady => IapHub != null && IapHub.IsCatalogReady;
+
+        /// <summary>The mini-games of the build settings, in their order there.</summary>
+        public IReadOnlyList<MiniGameInfo> GetMiniGames() =>
+            IapHub != null ? IapHub.GetMiniGames() : Array.Empty<MiniGameInfo>();
+
+        /// <summary>The right to play is held, the offline grace included.</summary>
+        public bool IsMiniGameOwned(string miniGameId) => IapHub != null && IapHub.IsOwned(miniGameId);
+
+        public IReadOnlyList<string> GetOwnedMiniGames() =>
+            IapHub != null ? IapHub.GetOwned() : Array.Empty<string>();
+
+        /// <summary>Any mini-game was bought at least once: the hub icon belongs on the home screen.</summary>
+        public bool HasEverPurchasedMiniGame => IapHub != null && IapHub.HasEverPurchasedAny;
+
+        /// <summary>
+        /// The UNLOCK button of the hub. <paramref name="onResult"/> is called exactly once on
+        /// any outcome, Blocked and NoResponse included.
+        /// </summary>
+        public void BuyMiniGame(string miniGameId, Action<MiniGamePurchaseResult> onResult = null)
+        {
+            if (IapHub != null)
+            {
+                IapHub.BuyMiniGame(miniGameId, onResult);
+                return;
+            }
+
+            onResult?.Invoke(new MiniGamePurchaseResult(miniGameId, null, MiniGamePurchaseOutcome.Blocked,
+                null, null, IapHubCoordinator.HubPlacement, null, "not_ready"));
+        }
+
+        /// <summary>The hub screen became visible. For PostPurchase pass what was bought and its click id.</summary>
+        public void TrackHubOpen(HubOpenSource source, string miniGameId = null, string clickId = null) =>
+            IapHub?.TrackHubOpen(source, miniGameId, clickId);
+
+        /// <summary>The player entered a mini-game: creatives shown inside it are tagged with it.</summary>
+        public void EnterMiniGame(string miniGameId) => IapHub?.EnterMiniGame(miniGameId);
+
+        public void ExitMiniGame() => IapHub?.ExitMiniGame();
+
+        /// <summary>Null in the host game.</summary>
+        public string CurrentMiniGame => IapHub?.CurrentMiniGame;
+
+        /// <summary>A mini-game was bought: SuccessNew / ApprovedLater once per receipt, AlreadyOwned per tap.</summary>
+        public void AddMiniGamePurchasedListener(Action<MiniGamePurchaseResult> listener) => IapHub?.AddPurchasedListener(listener);
+        public void RemoveMiniGamePurchasedListener(Action<MiniGamePurchaseResult> listener) => IapHub?.RemovePurchasedListener(listener);
+
+        /// <summary>Any outcome of a mini-game purchase, from any source.</summary>
+        public void AddMiniGamePurchaseResultListener(Action<MiniGamePurchaseResult> listener) => IapHub?.AddResultListener(listener);
+        public void RemoveMiniGamePurchaseResultListener(Action<MiniGamePurchaseResult> listener) => IapHub?.RemoveResultListener(listener);
+
+        /// <summary>The set of open mini-games changed (purchase, reconcile, refund). Keep the handler idempotent.</summary>
+        public void AddMiniGamesOwnedChangedListener(Action listener) => IapHub?.AddOwnedChangedListener(listener);
+        public void RemoveMiniGamesOwnedChangedListener(Action listener) => IapHub?.RemoveOwnedChangedListener(listener);
+
+        /// <summary>
+        /// Editor and debug builds only: a purchase of a mini-game is answered by the game's own
+        /// dialog (SKU, answer callback) instead of the store's. The journal, the events and the
+        /// listeners run as for a real purchase. Null turns it off.
+        /// </summary>
+        public void SetMiniGameDebugPurchaseDialog(Action<string, Action<bool>> dialog) =>
+            InAppPurchaseModule.DebugPurchaseDialog = dialog;
+
+        /// <summary>Editor and debug builds only: forgets the purchases made through the debug dialog.</summary>
+        public void DebugResetMiniGamePurchases() => InAppPurchaseModule.DebugResetPurchases();
+#else
+        public IapHubArm IapHubArm => IapHubArm.None;
+        public string IapHubGroup => null;
+        public void SetIapHubArm(IapHubArm arm) { }
+        public bool IsIapHubCatalogReady => false;
+        public IReadOnlyList<MiniGameInfo> GetMiniGames() => Array.Empty<MiniGameInfo>();
+        public bool IsMiniGameOwned(string miniGameId) => false;
+        public IReadOnlyList<string> GetOwnedMiniGames() => Array.Empty<string>();
+        public bool HasEverPurchasedMiniGame => false;
+
+        public void BuyMiniGame(string miniGameId, Action<MiniGamePurchaseResult> onResult = null) =>
+            onResult?.Invoke(new MiniGamePurchaseResult(miniGameId, null, MiniGamePurchaseOutcome.Blocked,
+                null, null, "hub", null, "iap_disabled"));
+
+        public void TrackHubOpen(HubOpenSource source, string miniGameId = null, string clickId = null) { }
+        public void EnterMiniGame(string miniGameId) { }
+        public void ExitMiniGame() { }
+        public string CurrentMiniGame => null;
+        public void AddMiniGamePurchasedListener(Action<MiniGamePurchaseResult> listener) { }
+        public void RemoveMiniGamePurchasedListener(Action<MiniGamePurchaseResult> listener) { }
+        public void AddMiniGamePurchaseResultListener(Action<MiniGamePurchaseResult> listener) { }
+        public void RemoveMiniGamePurchaseResultListener(Action<MiniGamePurchaseResult> listener) { }
+        public void AddMiniGamesOwnedChangedListener(Action listener) { }
+        public void RemoveMiniGamesOwnedChangedListener(Action listener) { }
+        public void SetMiniGameDebugPurchaseDialog(Action<string, Action<bool>> dialog) { }
+        public void DebugResetMiniGamePurchases() { }
+#endif
+
+        #endregion
+
         #region Private Members
 
         /// <summary>

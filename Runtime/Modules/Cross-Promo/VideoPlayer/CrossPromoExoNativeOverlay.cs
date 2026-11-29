@@ -416,7 +416,7 @@ namespace AMZNGoDSDK.Runtime
             // crosspromo_video_show убран как дубль этих событий.
             CrossPromoAnalytics.ReportDisplayed(_placement, data);
             // Показ на наш бэкенд (cp_impression).
-            CrossPromoModule.Instance?.TrackImpression(paidAppId, _placement);
+            CrossPromoModule.Instance?.TrackImpression(config, _placement);
             // Счётчик показов креатива (MaxShowCount) — только теперь, на реальном показе.
             IncrementShowCount(config);
             var onShown = _onShown;
@@ -426,7 +426,10 @@ namespace AMZNGoDSDK.Runtime
             // Adjust-impression (S2S GET) запускаем на МОДУЛЕ, а не на оверлее: оверлей могут
             // уничтожить (CrossPromoModule делает это при выключении) — и запрос оборвётся на
             // полпути. Модуль живёт всю сессию, на нём безопаснее.
-            string impressionUrl = CrossPromoAdjustTracking.BuildImpressionUrl(config);
+            // Креативу мини-игры Adjust не нужен: установки, которую он атрибутирует, не будет.
+            string impressionUrl = CrossPromoModule.IsIapPromo(config)
+                ? null
+                : CrossPromoAdjustTracking.BuildImpressionUrl(config);
             if (!string.IsNullOrWhiteSpace(impressionUrl))
             {
                 var host = CrossPromoModule.Instance;
@@ -446,6 +449,11 @@ namespace AMZNGoDSDK.Runtime
             // Клик в AppMetrica + Adjust по плейсменту (inter/reward_clicked). Отдельный
             // crosspromo_video_click заменён на них.
             CrossPromoAnalytics.ReportClicked(placement, data);
+
+            // Креатив мини-игры: клик и покупка. Оверлей остаётся на экране под диалогом
+            // магазина; закроет его координатор, когда покупка состоится. Стор не открываем.
+            if (CrossPromoModule.TryHandleIapClick(config, placement))
+                return;
 
             // Оба канала стартуют на модуле: Adjust не задерживает сохранение backend-клика,
             // а уничтожение оверлея не прерывает незавершённую отправку.
@@ -479,7 +487,7 @@ namespace AMZNGoDSDK.Runtime
             // Единственный backend cp_click. Ожидание device ID и HTTP внутри Analytics
             // не должно зависеть от Adjust GET или внешнего TrackingUrl.
             module.StartCoroutine(RunClickTracking(
-                module.TrackClickRoutine(paidAppId, placement), () => backendDone = true));
+                module.TrackClickRoutine(config, placement), () => backendDone = true));
             module.StartCoroutine(RunClickTracking(
                 SendExternalClickTracking(config), () => externalDone = true));
 

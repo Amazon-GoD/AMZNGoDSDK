@@ -960,6 +960,16 @@ namespace AMZNGoDSDK.Editor
                         {
                             product.ProductId = EditorGUILayout.TextField("Product ID", product.ProductId);
                             product.DisplayName = EditorGUILayout.TextField("Display Name", product.DisplayName);
+
+                            // Мини-игра хаба: непустой MiniGameId. Пусто — обычный товар игры.
+                            product.MiniGameId = EditorGUILayout.TextField(
+                                new GUIContent("Mini-Game ID", "Id мини-игры хаба: строчные латинские буквы, цифры и '_', до 40 символов, уникальный. Пусто — обычный товар."),
+                                product.MiniGameId);
+
+                            if (!string.IsNullOrWhiteSpace(product.MiniGameId))
+                                product.PriceUsd = Mathf.Max(0f, EditorGUILayout.FloatField(
+                                    new GUIContent("Price USD", "Базовая цена товара в консоли Amazon; 0 = не задано. Цену не назначает: хаб показывает её, пока стор не прислал свою, и она уходит в события покупки."),
+                                    product.PriceUsd));
                         }
 
                         if (GUILayout.Button("Remove Non-Consumable", GUILayout.Height(20)))

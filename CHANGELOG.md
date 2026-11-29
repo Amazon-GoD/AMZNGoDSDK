@@ -7,31 +7,62 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+Needs backend support for the new events and fields before it is released.
+Games without mini-games need no changes: with no `MiniGameId` in the IAP
+settings and no arm chosen, every payload is built as in 1.0.14.
+
 ### Added
 
-- **Cross-promo creatives that sell an in-app product.** A creative in the
-  creative JSON may carry `IapSku`. A game that sells products of its own
-  through cross-promo sets `CrossPromoModule.IapPromoEnabled` and three hooks:
-  `IapPromoClickHandler` (start the purchase), `IapSkuOwnedPredicate` and
-  `IapSkuAvailablePredicate`. A click on such a creative (video, ExoPlayer
-  overlay or banner) then starts the purchase instead of opening `RedirectUrl`;
-  click tracking is unchanged. A creative whose SKU is owned leaves the pool,
-  at config load and whenever the game calls `RefreshPromoFilter()`. Without
-  the flag and hooks, and for creatives without `IapSku`, nothing changes.
-- `CrossPromoModule.OnPromoPoolChanged`, `HideVideoPromo()`, and
-  `PromosConfigurationInfo.PoolCount` / `IsInPool` / `ForEachVideo`.
-- `AmznGoDSDKCore.Add/RemoveIAPPurchaseCompleteCallback` and
-  `Add/RemoveIAPPurchaseFailedCallback`.
+- **Mini-games sold as in-app products, and the games hub.** A cross-promo
+  creative with an `IapSku` (a field of an ordinary `Videos` entry) can sell a
+  mini-game built into the same app instead of opening the store. See "Мини-игры
+  за IAP и хаб игр" in the Cross-Promo README.
+  - Catalog in the build: `NonConsumableProducts` entries got `MiniGameId` and
+    `PriceUsd` (SDK Settings → In-App Purchase).
+  - The game chooses what such creatives do with `SetIapHubArm(Iap | Store)`;
+    the session's events are tagged `ab_group: iap_hub:iap|store`.
+  - New API on `AmznGoDSDKCore`: `GetMiniGames`, `IsMiniGameOwned`,
+    `GetOwnedMiniGames`, `HasEverPurchasedMiniGame`, `IsIapHubCatalogReady`,
+    `BuyMiniGame`, `TrackHubOpen`, `EnterMiniGame` / `ExitMiniGame`,
+    `CurrentMiniGame`, and the `MiniGamePurchased`, `MiniGamePurchaseResult`,
+    `MiniGamesOwnedChanged` listeners. Types are in `IapHubPublicTypes.cs`.
+  - A purchase made from a video closes the video; a rewarded video that has
+    not played to the end still pays its reward, once.
+  - Creatives of a mini-game that was bought at least once are never shown
+    again, in any arm. In the Iap arm they are also held back until the purchase
+    history has been read on this install, while the product is off sale, and
+    while a parent's approval is awaited.
+- **Purchase attempt journal** (`AMZN_IapHubAttempts`): every tap that starts a
+  purchase of a mini-game gets a `click_id` that survives the app being killed
+  on the store's dialog, and is matched with the store's answer or with a
+  receipt found later in the purchase history. `PENDING` (Amazon Kids) and a
+  missing answer (`no_response` after 90 s in the foreground) are outcomes of
+  their own. `ALREADY_ENTITLED` is now treated like `ALREADY_PURCHASED`.
+- **Backend events:** `cp_iap_purchase_start`, `cp_iap_purchase_result`,
+  `cp_hub_open`, `cp_minigame_enter`, `cp_minigame_exit`; `cp_impression` and
+  `cp_click` got `mode`, `click_id`, `creative_title`, `donor_minigame`,
+  `hub_source`, `hub_open_id`; every event carries `ab_group` once a group is
+  set. A mini-game is reported as `paid_app_id: "iap:<MiniGameId>"`.
+- **Critical events** (`cp_iap_purchase_start`, `cp_iap_purchase_result`,
+  `cp_click` with `mode: iap`) are queued synchronously, are not evicted by
+  ordinary events, are not dropped on a wrong device clock (`clock_bad`), and
+  are retried every 60 s while any is queued.
+- **Debug purchases** for the editor and development builds:
+  `SetMiniGameDebugPurchaseDialog` answers a mini-game purchase with the game's
+  own dialog; `DebugResetMiniGamePurchases` forgets them.
 
-### Fixed
+### Changed
 
-- **Purchase listeners added with `Add*` were lost when `Set*` was called.**
-  `InAppPurchaseModule.AddPurchaseCompleteCallback` / `AddPurchaseFailedCallback`
-  shared a delegate with the single-slot `Set*` callbacks, which overwrite it.
-  They are kept in lists of their own now.
-- The cross-promo banner drops the pictures of creatives that left the pool
-  after it loaded (installed app, owned product) instead of showing them until
-  the next session.
+- "The cross-promo config arrived" is now decided before creatives are filtered
+  out as installed or bought, so a pool emptied by the filter no longer makes
+  the SDK refetch the config in a loop.
+
+### Not in this version
+
+Compared with the task for 1.1.0: no `iap_share` bucket experiment or QA
+devices (the game switches the arm itself), no `iap_videos` / `minigame_id`
+(the `IapSku` of an ordinary creative is used), no `iap_minigames` overrides,
+`iap_sales_enabled` or `paid_package`, and no new `SimulatedAmazonStore` modes.
 
 ## [1.0.14] - 2026-11-24
 

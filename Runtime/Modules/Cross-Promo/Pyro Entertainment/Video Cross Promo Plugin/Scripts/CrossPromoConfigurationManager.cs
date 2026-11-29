@@ -43,6 +43,13 @@ namespace AMZNGoDSDK.Runtime
             /// <summary>Close button delay in seconds of playback; 0 means "when the video ends".</summary>
             public int CloseDelaySeconds => EarlyCloseEnabled ? EarlyCloseDelaySeconds : 0;
 
+            /// <summary>
+            /// How many creatives the file carried, before any were filtered out as installed
+            /// or bought. Zero means the file did not arrive, not that nothing is left to show.
+            /// </summary>
+            [NonSerialized]
+            public int ParsedVideoCount;
+
             [System.NonSerialized]
             private List<PromoConfiguration> _masterVideos = null;
             [NonSerialized]
@@ -224,8 +231,8 @@ namespace AMZNGoDSDK.Runtime
                 _ = PositionRotation;
                 string MatchReason(PromoConfiguration v)
                 {
-                    if (v != null && CrossPromoModule.IsOwnedIapPromo(v))
-                        return $"owned iap ({v.IapSku})";
+                    if (v != null && CrossPromoModule.IsBlockedIapPromo(v))
+                        return $"mini-game bought or not for sale now ({v.IapSku})";
                     if (v?.AppPackageName == null) return null;
                     foreach (var pkg in v.AppPackageName)
                     {
@@ -398,6 +405,7 @@ namespace AMZNGoDSDK.Runtime
                     _ = configuration.PositionRotation;
                     NormalizeWeights(configuration);
                     int filterBefore = configuration.Videos?.Count ?? 0;
+                    configuration.ParsedVideoCount = filterBefore;
                     Debug.Log($"[CrossPromoFilter] fetch: running filter, ownPackage='{packageName}', videos={filterBefore}");
                     configuration.RemoveInstalledOrSelfPromo(packageName);
                     int filterAfter = configuration.Videos?.Count ?? 0;

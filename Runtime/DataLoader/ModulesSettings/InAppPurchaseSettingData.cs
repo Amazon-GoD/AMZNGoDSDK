@@ -85,5 +85,18 @@ namespace AMZNGoDSDK.Runtime
         public string ProductId;
         public string DisplayName;
         public bool Enabled = true;
+
+        /// <summary>
+        /// Id мини-игры хаба (^[a-z0-9_]{1,40}$, уникальный). Пусто — обычный товар игры:
+        /// старые конфиги без поля читаются именно так.
+        /// </summary>
+        public string MiniGameId;
+
+        /// <summary>
+        /// Базовая цена товара в консоли Amazon, USD; 0 = не задано. Цену НЕ назначает
+        /// (списывает Amazon): нужна хабу, пока стор не прислал цену, и полю price_usd_sdk
+        /// событий покупки.
+        /// </summary>
+        public float PriceUsd;
     }
 }

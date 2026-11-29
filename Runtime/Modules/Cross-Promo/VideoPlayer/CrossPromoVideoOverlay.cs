@@ -551,10 +551,20 @@ namespace AMZNGoDSDK.Runtime
         {
             if (_config == null) return;
 
-            ReportClick(_config);
-
             var config = _config;
             var module = CrossPromoModule.Instance;
+
+            // Креатив мини-игры: клик уходит в очередь до покупки, стор не открывается.
+            if (CrossPromoModule.IsIapPromo(config))
+            {
+                ReportClickToTrackers(config);
+                CrossPromoModule.TryHandleIapClick(config, _placement);
+                OnCTAClick?.Invoke();
+                _callbackOnCTA?.Invoke();
+                return;
+            }
+
+            ReportClick(config);
 
             // И трекинг, и OpenURL уводим на модуль: он переживает Hide() оверлея, который
             // может прилететь из внешнего OnCTAClick-колбэка ниже. Раньше из-за этого OpenURL
@@ -645,11 +655,16 @@ namespace AMZNGoDSDK.Runtime
             // Показ в AppMetrica (inter/reward_displayed) для Unity-пути репортит модуль в
             // ShowVideoInternalCoroutine. Здесь остаётся только показ на наш бэкенд
             // (cp_impression); отдельный crosspromo_video_show убран как дубль.
-            string paidAppId = config.AppPackageName?.Count > 0 ? config.AppPackageName[0] : null;
-            CrossPromoModule.Instance?.TrackImpression(paidAppId, placement);
+            CrossPromoModule.Instance?.TrackImpression(config, placement);
         }
 
         private void ReportClick(PromoConfiguration config)
+        {
+            ReportClickToTrackers(config);
+            CrossPromoModule.Instance?.TrackClick(config, _placement);
+        }
+
+        private void ReportClickToTrackers(PromoConfiguration config)
         {
             var data = new BannerData(
                 config.Title, null, config.RedirectUrl, config.TrackingUrl,
@@ -658,9 +673,6 @@ namespace AMZNGoDSDK.Runtime
             // Клик в AppMetrica + Adjust по плейсменту (inter/reward_clicked). Отдельный
             // crosspromo_video_click заменён на них.
             CrossPromoAnalytics.ReportClicked(_placement, data);
-
-            string paidAppId = config.AppPackageName?.Count > 0 ? config.AppPackageName[0] : null;
-            CrossPromoModule.Instance?.TrackClick(paidAppId, _placement);
         }
 
         private static void IncrementShowCount(PromoConfiguration config)

@@ -23,6 +23,15 @@ namespace AMZNGoDSDK.Runtime
         public const string EverPurchasedSkus = "AMZN_EverPurchasedSkus";
         public const string LiveGrantProtection = "AMZN_LiveGrantProtection";
 
+        // Хаб мини-игр: журнал попыток покупки, отчитанные чеки, флаг «полная сверка была
+        // на этой установке» (Core/IapAttemptJournal.cs, InAppPurchaseModule).
+        public const string HubAttempts = "AMZN_IapHubAttempts";
+        public const string HubReportedReceipts = "AMZN_IapHubReportedReceipts";
+        public const string ReconciledOnce = "AMZN_IapReconciledOnce";
+
+        // Отладочные покупки мини-игр (редактор и debug-сборки): SKU, «купленные» без Amazon.
+        public const string DebugOwned = "AMZN_IapDebugOwned";
+
         public const string LegacyFulfilledReceipts = "AMZN_FulfilledReceipts";
         public const string LegacySubscriptionExpiresPrefix = "SubscriptionExpires_";
         public const string LegacySubscriptionStatusPrefix = "SubscriptionStatus_";

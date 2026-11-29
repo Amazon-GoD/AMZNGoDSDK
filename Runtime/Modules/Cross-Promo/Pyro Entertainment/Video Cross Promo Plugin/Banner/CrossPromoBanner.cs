@@ -245,7 +245,7 @@ namespace AMZNGoDSDK.Runtime
             if (config == null)
                 return false;
 
-            return CrossPromoModule.IsOwnedIapPromo(config)
+            return CrossPromoModule.IsBlockedIapPromo(config)
                    || (_currentConfig != null && !_currentConfig.IsInPool(config.Title));
         }
 
@@ -319,7 +319,10 @@ namespace AMZNGoDSDK.Runtime
             // его сразу: показы копятся и уходят одним cp_impression с "n" (не чаще раза в 5 минут
             // на paid_app_id).
             // В AppMetrica и Adjust показы баннера по-прежнему не отправляются.
-            CrossPromoModule.Instance?.TrackImpression(data.paidAppId, BannerPlacement);
+            if (data.config != null)
+                CrossPromoModule.Instance?.TrackImpression(data.config, BannerPlacement);
+            else
+                CrossPromoModule.Instance?.TrackImpression(data.paidAppId, BannerPlacement);
         }
 
         private IEnumerator DownloadBannerSprite(PromoConfiguration video)
@@ -389,6 +392,10 @@ namespace AMZNGoDSDK.Runtime
 
             var data = bannerDataList[_lastShownIndex];
             CrossPromoAnalytics.ReportBannerClick(data);
+
+            // Креатив мини-игры: клик и покупка, без Adjust и без перехода в стор.
+            if (CrossPromoModule.TryHandleIapClick(data.config, BannerPlacement))
+                return;
             Debug.Log($"[CrossPromoBanner] Banner clicked → sending cp_click (paidAppId={data.paidAppId}, placement={BannerPlacement}, title={data.title})");
 
             // Модуль переживает скрытие/уничтожение баннера. Данные креатива и callback
@@ -409,7 +416,10 @@ namespace AMZNGoDSDK.Runtime
             // Это единственный cp_click: отдельного fire-and-forget вызова нет.
             if (module != null)
                 host.StartCoroutine(TrackAndNotify(
-                    module.TrackClickRoutine(data.paidAppId, BannerPlacement), () => backendDone = true));
+                    data.config != null
+                        ? module.TrackClickRoutine(data.config, BannerPlacement)
+                        : module.TrackClickRoutine(data.paidAppId, BannerPlacement),
+                    () => backendDone = true));
             else
                 Debug.LogWarning("[CrossPromoBanner] CrossPromoModule is unavailable — backend click cannot be sent.");
 
@@ -422,7 +432,7 @@ namespace AMZNGoDSDK.Runtime
                 Debug.LogWarning($"[CrossPromoBanner] Click tracking still in flight after {ClickTrackingTimeoutSeconds}s — continuing redirect, tracking continues in background.");
 
             if (CrossPromoModule.IsIapPromo(data.config))
-                CrossPromoModule.OpenPromoTarget(data.config);
+                Debug.LogWarning($"[CrossPromoBanner] '{data.title}' sells a mini-game now: the store is not opened.");
             else if (!string.IsNullOrWhiteSpace(data.redirectUrl))
                 Application.OpenURL(data.redirectUrl);
             else

@@ -4,6 +4,7 @@
     "references": [
         "AMZNGoD.Runtime",
         "AMZNGoDSDK.Module.Analytics",
+        "AMZNGoDSDK.Module.InAppPurchase",
         "AMZNGoDSDK.Module.AppMetrica",
         "AMZNGoDSDK.Module.Adjust",
         "AMZNGoDSDK.Module.AppLovin",

@@ -166,6 +166,9 @@ namespace AMZNGoDSDK.Runtime
             }
 
             Instance = this;
+#if AMZN_IAP_ENABLED
+            IapHub = new IapHubCoordinator(this);
+#endif
 
             // Подписка статичная — живёт всю сессию вне зависимости от того,
             // активен ли host-GO модуля (модуль на DontDestroyOnLoad-объекте SDK).
@@ -204,6 +207,9 @@ namespace AMZNGoDSDK.Runtime
                 Destroy(_exoOverlay.gameObject);
                 _exoOverlay = null;
             }
+#if AMZN_IAP_ENABLED
+            IapHub?.Detach();
+#endif
             if (Instance == this)
             {
                 Instance = null;
@@ -293,8 +299,12 @@ namespace AMZNGoDSDK.Runtime
 
         private void StartInitCoroutine()
         {
-            if (_initRunning) return;
             if (!isActiveAndEnabled) return;   // OnEnable will retry
+#if AMZN_IAP_ENABLED
+            if (_reconcileWatch == null && IapHub != null)
+                _reconcileWatch = StartCoroutine(WatchFirstReconcile());
+#endif
+            if (_initRunning) return;
             _initRunning = true;
             _initCoroutine = StartCoroutine(InitCrossPromoModulesCorAsync());
         }
@@ -326,6 +336,9 @@ namespace AMZNGoDSDK.Runtime
             // block in InitCrossPromoModulesCorAsync may not run in that path. Reset the
             // guard here so OnEnable can legitimately restart the init.
             _initRunning = false;
+#if AMZN_IAP_ENABLED
+            _reconcileWatch = null;
+#endif
 
             // Дозагрузка конфига гаснет вместе с host-объектом по той же причине — сбрасываем
             // флаг, иначе EnsureConfigRetryRunning навсегда счёл бы её живой.
@@ -521,8 +534,10 @@ namespace AMZNGoDSDK.Runtime
                 // Успешный таск ещё не значит успешный фетч: исчерпав свои попытки,
                 // FetchRemoteConfigAsync отдаёт пустой конфиг обычным return'ом. Наличие
                 // видео — единственный надёжный признак, что конфиг реально доехал.
-                _configFetchReturnedVideos = _crossPromoConfig?.Videos != null
-                                             && _crossPromoConfig.Videos.Count > 0;
+                // Считаем ДО фильтра по владению и установленным: когда всё куплено или
+                // установлено, конфиг всё равно доехал, и перезапрашивать его в цикле незачем.
+                _configFetchReturnedVideos = _crossPromoConfig != null
+                                             && _crossPromoConfig.ParsedVideoCount > 0;
 
                 Debug.Log($"[CrossPromoModule] Config loaded OK. Videos={_crossPromoConfig?.Videos?.Count ?? 0}");
 
@@ -631,78 +646,92 @@ namespace AMZNGoDSDK.Runtime
 
         #region IAP promo mode
 
-        /// <summary>
-        /// Switches creatives that carry an <see cref="PromoConfiguration.IapSku"/> from "open the
-        /// store page" to "buy the in-app product". Off by default: with the flag off, or for a
-        /// creative without a SKU, a click behaves exactly as before.
-        /// </summary>
-        public static bool IapPromoEnabled { get; set; }
-
-        /// <summary>
-        /// Starts the purchase for a clicked creative. Supplied by the game: the SDK does not
-        /// know what the product unlocks or where to take the player afterwards.
-        /// </summary>
-        public static Action<PromoConfiguration> IapPromoClickHandler { get; set; }
-
-        /// <summary>Whether the player already owns a SKU. Supplied by the game.</summary>
-        public static Func<string, bool> IapSkuOwnedPredicate { get; set; }
-
-        /// <summary>
-        /// Whether this build can sell a SKU at all. Supplied by the game. The remote config is
-        /// shared between app versions, so a creative may carry a SKU this build has no content
-        /// for — such a creative keeps opening the store page.
-        /// </summary>
-        public static Func<string, bool> IapSkuAvailablePredicate { get; set; }
+        internal const string BannerPlacementName = "banner";
 
         /// <summary>Raised after the pool of creatives was re-filtered outside a config load.</summary>
         public static event Action OnPromoPoolChanged;
 
-        /// <summary>True when a click on this creative buys an in-app product.</summary>
+#if AMZN_IAP_ENABLED
+        /// <summary>Sells mini-games from creatives and from the hub; null until Awake.</summary>
+        public IapHubCoordinator IapHub { get; private set; }
+
+        private Action _pendingReward;
+        private Coroutine _reconcileWatch;
+#endif
+
+        /// <summary>True when a tap on this creative buys a mini-game instead of opening the store.</summary>
         public static bool IsIapPromo(PromoConfiguration config)
         {
-            if (!IapPromoEnabled
-                || IapPromoClickHandler == null
-                || config == null
-                || string.IsNullOrWhiteSpace(config.IapSku))
-                return false;
-
-            if (IapSkuAvailablePredicate == null)
-                return true;
-
-            try
-            {
-                return IapSkuAvailablePredicate(config.IapSku);
-            }
-            catch (Exception e)
-            {
-                Debug.LogWarning($"[CrossPromoModule] IapSkuAvailablePredicate threw for '{config.IapSku}': {e.Message}");
-                return false;
-            }
+#if AMZN_IAP_ENABLED
+            var hub = Instance != null ? Instance.IapHub : null;
+            return hub != null && hub.IsIapCreative(config);
+#else
+            return false;
+#endif
         }
 
         /// <summary>
-        /// Ownership hides a creative regardless of the mode flag: once the product is bought,
-        /// advertising it again is wrong whichever way the click would have gone.
+        /// True when the creative must not be shown because of its mini-game: it was bought at
+        /// least once, or it cannot be sold right now (see <see cref="IapHubCoordinator"/>).
         /// </summary>
-        public static bool IsOwnedIapPromo(PromoConfiguration config)
+        public static bool IsBlockedIapPromo(PromoConfiguration config)
         {
-            if (config == null || string.IsNullOrWhiteSpace(config.IapSku) || IapSkuOwnedPredicate == null)
-                return false;
-
-            try
-            {
-                return IapSkuOwnedPredicate(config.IapSku);
-            }
-            catch (Exception e)
-            {
-                Debug.LogWarning($"[CrossPromoModule] IapSkuOwnedPredicate threw for '{config.IapSku}': {e.Message}");
-                return false;
-            }
+#if AMZN_IAP_ENABLED
+            var hub = Instance != null ? Instance.IapHub : null;
+            return hub != null && hub.IsBlockedCreative(config);
+#else
+            return false;
+#endif
         }
 
         /// <summary>
-        /// The single place a click leaves the creative: either the purchase (IAP promo mode)
-        /// or the store page. Click tracking is the caller's job and is identical for both.
+        /// What an impression or a click of this creative is reported under: "iap:&lt;id&gt;" for
+        /// one that sells a mini-game, otherwise its first package. Never the default promoted
+        /// app for a mini-game: that would mix it with the paid apps on the backend.
+        /// </summary>
+        public static string ResolvePaidAppId(PromoConfiguration config)
+        {
+            if (config == null)
+                return null;
+
+#if AMZN_IAP_ENABLED
+            var hub = Instance != null ? Instance.IapHub : null;
+            string iapId = hub?.GetIapPaidAppId(config);
+            if (iapId != null)
+                return iapId;
+#endif
+            return config.AppPackageName?.Count > 0 ? config.AppPackageName[0] : null;
+        }
+
+        /// <summary>The extra event fields of this creative; empty when there are none.</summary>
+        public static CrossPromoEventContext BuildEventContext(PromoConfiguration config)
+        {
+#if AMZN_IAP_ENABLED
+            var hub = Instance != null ? Instance.IapHub : null;
+            if (hub != null)
+                return hub.BuildCreativeContext(config);
+#endif
+            return default;
+        }
+
+        /// <summary>
+        /// A tap on a creative that sells a mini-game: click, then purchase. False when the
+        /// creative is an ordinary one and the caller should go on to the store.
+        /// </summary>
+        public static bool TryHandleIapClick(PromoConfiguration config, string placement)
+        {
+#if AMZN_IAP_ENABLED
+            var hub = Instance != null ? Instance.IapHub : null;
+            return hub != null && hub.HandleCreativeClick(config, placement);
+#else
+            return false;
+#endif
+        }
+
+        /// <summary>
+        /// Where a click on an ordinary creative leaves it: the store page. A creative that
+        /// sells a mini-game never gets here (see <see cref="TryHandleIapClick"/>); if it does,
+        /// the store is not opened for it.
         /// </summary>
         public static void OpenPromoTarget(PromoConfiguration config)
         {
@@ -711,23 +740,114 @@ namespace AMZNGoDSDK.Runtime
 
             if (IsIapPromo(config))
             {
-                Debug.Log($"[CrossPromoModule] IAP promo click: title='{config.Title}', sku='{config.IapSku}'");
-
-                try
-                {
-                    IapPromoClickHandler(config);
-                }
-                catch (Exception e)
-                {
-                    Debug.LogError($"[CrossPromoModule] IapPromoClickHandler threw: {e}");
-                }
-
+                Debug.LogError($"[CrossPromoModule] '{config.Title}' sells a mini-game: the store is not opened for it.");
                 return;
             }
 
             if (!string.IsNullOrWhiteSpace(config.RedirectUrl))
                 Application.OpenURL(config.RedirectUrl);
         }
+
+#if AMZN_IAP_ENABLED
+        /// <summary>
+        /// Switches creatives that carry an <see cref="PromoConfiguration.IapSku"/> between
+        /// "open the store page" (Store) and "buy the mini-game" (Iap). The game decides.
+        /// </summary>
+        public void SetIapHubArm(IapHubArm arm)
+        {
+            if (!IapHubCoordinator.SetArm(arm))
+                return;
+
+            // The filter only ever removes, and another arm may allow what this one hid.
+            ReloadPromoPool("arm changed");
+        }
+
+        /// <summary>
+        /// The purchase made from the video on screen went through: a rewarded video that has
+        /// not played to the end still pays its reward, then the video closes.
+        /// </summary>
+        internal void CompleteShowAfterPurchase()
+        {
+            Action reward = _pendingReward;
+            _pendingReward = null;
+
+            try { reward?.Invoke(); }
+            catch (Exception e) { Debug.LogError($"[CrossPromoModule] reward callback threw: {e}"); }
+
+            HideVideoPromo();
+        }
+
+        internal void OnMiniGameOwnershipChanged() => RefreshPromoFilter();
+
+        /// <summary>
+        /// Fetches the config again and filters it afresh. For the changes the in-place filter
+        /// cannot express: creatives that were hidden may be shown again.
+        /// </summary>
+        internal void ReloadPromoPool(string reason)
+        {
+            if (!Enabled || !_initializeRequested || !isActiveAndEnabled)
+                return;
+
+            if (_initRunning || _crossPromoConfig == null)
+                return;   // the load in flight filters with the current state anyway
+
+            Debug.Log($"[CrossPromoModule] Reloading the promo pool ({reason}).");
+            StartCoroutine(ReloadPromoPoolRoutine());
+        }
+
+        private IEnumerator ReloadPromoPoolRoutine()
+        {
+            var operation = _configurationManager.FetchRemoteConfigAsync(_configUrl);
+
+            while (!operation.IsCompleted)
+                yield return null;
+
+            // A failed reload keeps the pool that is already there.
+            if (!operation.IsCompletedSuccessfully || operation.Result == null || operation.Result.ParsedVideoCount == 0)
+            {
+                Debug.LogWarning("[CrossPromoModule] Promo pool reload failed; keeping the current pool.");
+                yield break;
+            }
+
+            _crossPromoConfig = operation.Result;
+            _configFetchReturnedVideos = true;
+            DisposePreloadPlayer();
+            _preloadedConfig = null;
+            OnConfigLoaded?.Invoke(_crossPromoConfig);
+            PreloadNextVideo();
+        }
+
+        /// <summary>
+        /// Ownership becomes known when the purchase history is read for the first time on this
+        /// install, which may happen after the config was loaded and filtered.
+        /// </summary>
+        private IEnumerator WatchFirstReconcile()
+        {
+            var wait = new WaitForSecondsRealtime(1f);
+
+            while (IapHub != null && !IapHub.TryAttach())
+                yield return wait;
+
+            if (IapHub == null)
+                yield break;
+
+            IapHub.RecoverKilledSession();
+
+            if (IapHub.HasReconciled)
+            {
+                _reconcileWatch = null;
+                yield break;
+            }
+
+            while (IapHub != null && !IapHub.HasReconciled)
+                yield return wait;
+
+            _reconcileWatch = null;
+            ReloadPromoPool("purchase history read");
+        }
+
+        private void OnApplicationPause(bool paused) => IapHub?.OnApplicationPause(paused);
+#endif
 
         /// <summary>
         /// Re-runs the ownership/installed filter over the loaded config. Call it when ownership
@@ -802,6 +922,69 @@ namespace AMZNGoDSDK.Runtime
             Debug.Log($"[CrossPromoModule] TrackImpression called, paidAppId={resolved ?? "null"}, placement={placement} → delegating to Analytics");
 #if AMZN_ANALYTICS_ENABLED
             SdkModuleRegistry.Get<AnalyticsModule>()?.TrackImpression(resolved, placement);
+#endif
+        }
+
+        /// <summary>Impression of a creative, with the fields a mini-game or a chosen arm adds.</summary>
+        public void TrackImpression(PromoConfiguration config, string placement)
+        {
+            CrossPromoEventContext context = BuildEventContext(config);
+            string paidAppId = ResolvePaidAppId(config);
+
+            if (!context.HasValue)
+            {
+                TrackImpression(paidAppId, placement);
+                return;
+            }
+
+            // Never the default promoted app here: a mini-game must not pass for a paid app.
+            if (string.IsNullOrEmpty(paidAppId) && context.Mode != "iap")
+                paidAppId = _defaultPromotedAppId;
+
+            Debug.Log($"[CrossPromoModule] TrackImpression called, paidAppId={paidAppId ?? "null"}, placement={placement}, mode={context.Mode} → delegating to Analytics");
+#if AMZN_ANALYTICS_ENABLED
+            SdkModuleRegistry.Get<AnalyticsModule>()?.TrackImpression(paidAppId, placement, context);
+#endif
+        }
+
+        /// <summary>Click on an ordinary creative; a mini-game click goes through <see cref="TryHandleIapClick"/>.</summary>
+        public void TrackClick(PromoConfiguration config, string placement)
+        {
+            CrossPromoEventContext context = BuildEventContext(config);
+            string paidAppId = ResolvePaidAppId(config);
+
+            if (!context.HasValue)
+            {
+                TrackClick(paidAppId, placement);
+                return;
+            }
+
+            if (string.IsNullOrEmpty(paidAppId))
+                paidAppId = _defaultPromotedAppId;
+#if AMZN_ANALYTICS_ENABLED
+            SdkModuleRegistry.Get<AnalyticsModule>()?.TrackClick(paidAppId, placement, context);
+#endif
+        }
+
+        /// <summary>Awaitable click on an ordinary creative, see <see cref="TrackClickRoutine(string, string)"/>.</summary>
+        public IEnumerator TrackClickRoutine(PromoConfiguration config, string placement)
+        {
+            CrossPromoEventContext context = BuildEventContext(config);
+            string paidAppId = ResolvePaidAppId(config);
+
+            if (!context.HasValue)
+            {
+                yield return TrackClickRoutine(paidAppId, placement);
+                yield break;
+            }
+
+            if (string.IsNullOrEmpty(paidAppId))
+                paidAppId = _defaultPromotedAppId;
+#if AMZN_ANALYTICS_ENABLED
+            var analytics = SdkModuleRegistry.Get<AnalyticsModule>();
+            if (analytics == null)
+                yield break;
+            yield return analytics.TrackClickRoutine(paidAppId, placement, context);
 #endif
         }
 
@@ -956,6 +1139,33 @@ namespace AMZNGoDSDK.Runtime
             // было заметно больше, чем показов.
             if (placement == InterstitialPlacement)   CrossPromoAnalytics.ReportInterRequested(placement);
             else if (placement == RewardedPlacement)  CrossPromoAnalytics.ReportRewardRequested(placement);
+
+#if AMZN_IAP_ENABLED
+            // Награда выдаётся один раз за показ: концом ролика или покупкой мини-игры из него.
+            _pendingReward = null;
+            if (onRewarded != null)
+            {
+                Action reward = onRewarded;
+                bool rewarded = false;
+                onRewarded = () =>
+                {
+                    if (rewarded) return;
+                    rewarded = true;
+                    reward.Invoke();
+                };
+                _pendingReward = onRewarded;
+            }
+
+            Action close = onClose;
+            Action pendingReward = _pendingReward;
+            onClose = () =>
+            {
+                // Закрылся именно этот показ: его награда и его клик больше не ждут покупки.
+                if (_pendingReward == pendingReward) _pendingReward = null;
+                IapHub?.OnVideoClosed();
+                close?.Invoke();
+            };
+#endif
 
             if (!ignoreShowLimit) _crossPromoConfig?.CheckVideosShowLimit();
             _crossPromoConfig?.ApplyCooldownFilter(_lastShownConfig?.Title ?? _lastShownTitleFromPrefs, ignoreShowLimit);

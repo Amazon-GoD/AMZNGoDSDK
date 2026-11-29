@@ -25,6 +25,11 @@ namespace AMZNGoDSDK.Runtime
     /// <c>revenue_n</c> взяться неоткуда. Пачка никогда не пересекает границу суток UTC: ts пачки —
     /// время первого показа, и все n попадают в тот же день, что и раньше.</para>
     ///
+    /// <para>С 1.1.0 в ключ входит группа теста (<c>ab_group</c>) на момент показа, а у кросс-промо
+    /// ещё и <c>mode</c>, <c>creative_title</c>, <c>donor_minigame</c>: событие строится при сбросе
+    /// пачки, иногда в следующей сессии, поэтому эти поля хранятся в самой пачке. Иначе показы
+    /// разных групп и мини-игр склеились бы.</para>
+    ///
     /// <para>Идентичность фиксируется в момент показа. Показ до резолва device_id попадает в
     /// непривязанную пачку (пустой <see cref="BannerImpressionBatch.DeviceIdHash"/>), которая
     /// привязывается к первому резолву этой же сессии (<see cref="BindIdentity"/>) и до этого не
@@ -73,23 +78,37 @@ namespace AMZNGoDSDK.Runtime
         /// Показ баннера кросс-промо. <paramref name="deviceIdHash"/> null/"" — device_id ещё не резолвился.
         /// Возвращает число показов, потерянных из-за предела буфера (<see cref="MaxPendingBatches"/>); обычно 0.
         /// </summary>
-        public int AddCrossPromo(string deviceIdHash, string paidAppId, long tsMs)
+        public int AddCrossPromo(string deviceIdHash, string paidAppId, long tsMs) =>
+            AddCrossPromo(deviceIdHash, paidAppId, tsMs, null, null, null, null);
+
+        /// <summary>
+        /// То же, с полями показа, которые уйдут в событие при сбросе пачки: <paramref name="mode"/>
+        /// (<c>iap</c> / <c>store</c>), название креатива, мини-игра, в которой был игрок, и группа
+        /// теста на момент показа. Все четыре входят в ключ пачки; null и "" — «поля нет».
+        /// </summary>
+        public int AddCrossPromo(string deviceIdHash, string paidAppId, long tsMs,
+            string mode, string creativeTitle, string donorMiniGame, string abGroup)
         {
             int lost = 0;
-            var batch = FindOpen(CrossPromoEventName, deviceIdHash, paidAppId, null, null, null, false, tsMs);
+            var key = new BannerImpressionBatch
+            {
+                EventName = CrossPromoEventName,
+                DeviceIdHash = deviceIdHash ?? string.Empty,
+                PaidAppId = paidAppId ?? string.Empty,
+                Network = string.Empty,
+                AdUnit = string.Empty,
+                RevenuePrecision = string.Empty,
+                Mode = mode ?? string.Empty,
+                CreativeTitle = creativeTitle ?? string.Empty,
+                DonorMiniGame = donorMiniGame ?? string.Empty,
+                AbGroup = abGroup ?? string.Empty,
+                FirstTs = tsMs,
+            };
+            var batch = FindOpen(key, tsMs);
             if (batch == null)
             {
                 lost = MakeRoom();
-                batch = new BannerImpressionBatch
-                {
-                    EventName = CrossPromoEventName,
-                    DeviceIdHash = deviceIdHash ?? string.Empty,
-                    PaidAppId = paidAppId ?? string.Empty,
-                    Network = string.Empty,
-                    AdUnit = string.Empty,
-                    RevenuePrecision = string.Empty,
-                    FirstTs = tsMs,
-                };
+                batch = key;
                 _batches.Add(batch);
             }
 
@@ -102,25 +121,35 @@ namespace AMZNGoDSDK.Runtime
         /// Возвращает число показов, потерянных из-за предела буфера; обычно 0.
         /// </summary>
         public int AddMediation(string deviceIdHash, string network, string adUnit, string precision,
-            double revenueUsd, long tsMs)
+            double revenueUsd, long tsMs) =>
+            AddMediation(deviceIdHash, network, adUnit, precision, revenueUsd, tsMs, null);
+
+        /// <summary>То же, с группой теста на момент показа: она входит в ключ пачки.</summary>
+        public int AddMediation(string deviceIdHash, string network, string adUnit, string precision,
+            double revenueUsd, long tsMs, string abGroup)
         {
             int lost = 0;
             bool known = IsKnownRevenue(revenueUsd);
-            var batch = FindOpen(MediationEventName, deviceIdHash, null, network, adUnit, precision, known, tsMs);
+            var key = new BannerImpressionBatch
+            {
+                EventName = MediationEventName,
+                DeviceIdHash = deviceIdHash ?? string.Empty,
+                PaidAppId = string.Empty,
+                Network = network ?? string.Empty,
+                AdUnit = adUnit ?? string.Empty,
+                RevenuePrecision = precision ?? string.Empty,
+                RevenueKnown = known,
+                Mode = string.Empty,
+                CreativeTitle = string.Empty,
+                DonorMiniGame = string.Empty,
+                AbGroup = abGroup ?? string.Empty,
+                FirstTs = tsMs,
+            };
+            var batch = FindOpen(key, tsMs);
             if (batch == null)
             {
                 lost = MakeRoom();
-                batch = new BannerImpressionBatch
-                {
-                    EventName = MediationEventName,
-                    DeviceIdHash = deviceIdHash ?? string.Empty,
-                    PaidAppId = string.Empty,
-                    Network = network ?? string.Empty,
-                    AdUnit = adUnit ?? string.Empty,
-                    RevenuePrecision = precision ?? string.Empty,
-                    RevenueKnown = known,
-                    FirstTs = tsMs,
-                };
+                batch = key;
                 _batches.Add(batch);
             }
 
@@ -268,6 +297,11 @@ namespace AMZNGoDSDK.Runtime
                 batch.Network = batch.Network ?? string.Empty;
                 batch.AdUnit = batch.AdUnit ?? string.Empty;
                 batch.RevenuePrecision = batch.RevenuePrecision ?? string.Empty;
+                // Сохранения до 1.1.0 этих полей не знают: JsonUtility оставляет их пустыми или null.
+                batch.Mode = batch.Mode ?? string.Empty;
+                batch.CreativeTitle = batch.CreativeTitle ?? string.Empty;
+                batch.DonorMiniGame = batch.DonorMiniGame ?? string.Empty;
+                batch.AbGroup = batch.AbGroup ?? string.Empty;
                 if (batch.N > MaxImpressionsPerBatch)
                     batch.N = MaxImpressionsPerBatch;
                 if (!batch.RevenueKnown || batch.RevenuePicoUsd < 0)
@@ -353,18 +387,15 @@ namespace AMZNGoDSDK.Runtime
         private static bool MustClose(BannerImpressionBatch batch, long nowMs) =>
             batch.N >= MaxImpressionsPerBatch || nowMs < batch.FirstTs || UtcDay(nowMs) != UtcDay(batch.FirstTs);
 
-        private BannerImpressionBatch FindOpen(string eventName, string deviceIdHash, string paidAppId,
-            string network, string adUnit, string precision, bool revenueKnown, long tsMs)
+        private BannerImpressionBatch FindOpen(BannerImpressionBatch key, long tsMs)
         {
-            string identity = deviceIdHash ?? string.Empty;
             foreach (var batch in _batches)
             {
                 if (batch.N >= MaxImpressionsPerBatch || UtcDay(batch.FirstTs) != UtcDay(tsMs))
                     continue;
-                if (batch.EventName != eventName || batch.DeviceIdHash != identity)
+                if (batch.EventName != key.EventName || batch.DeviceIdHash != key.DeviceIdHash)
                     continue;
-                if (SameKey(batch, paidAppId ?? string.Empty, network ?? string.Empty, adUnit ?? string.Empty,
-                        precision ?? string.Empty, revenueKnown))
+                if (SameKey(batch, key))
                     return batch;
             }
 
@@ -380,23 +411,31 @@ namespace AMZNGoDSDK.Runtime
                     || UtcDay(batch.FirstTs) != UtcDay(unbound.FirstTs)
                     || batch.N + unbound.N > MaxImpressionsPerBatch)
                     continue;
-                if (SameKey(batch, unbound.PaidAppId, unbound.Network, unbound.AdUnit, unbound.RevenuePrecision,
-                        unbound.RevenueKnown))
+                if (SameKey(batch, unbound))
                     return batch;
             }
 
             return null;
         }
 
-        private static bool SameKey(BannerImpressionBatch batch, string paidAppId, string network, string adUnit,
-            string precision, bool revenueKnown)
+        /// <summary>Ключ без идентичности и суток: их вызывающие сравнивают сами.</summary>
+        private static bool SameKey(BannerImpressionBatch batch, BannerImpressionBatch key)
         {
-            if (batch.EventName == CrossPromoEventName)
-                return batch.PaidAppId == paidAppId;
+            if (!SameText(batch.AbGroup, key.AbGroup))
+                return false;
 
-            return batch.Network == network && batch.AdUnit == adUnit
-                && batch.RevenuePrecision == precision && batch.RevenueKnown == revenueKnown;
+            if (batch.EventName == CrossPromoEventName)
+                return batch.PaidAppId == key.PaidAppId
+                    && SameText(batch.Mode, key.Mode)
+                    && SameText(batch.CreativeTitle, key.CreativeTitle)
+                    && SameText(batch.DonorMiniGame, key.DonorMiniGame);
+
+            return batch.Network == key.Network && batch.AdUnit == key.AdUnit
+                && batch.RevenuePrecision == key.RevenuePrecision && batch.RevenueKnown == key.RevenueKnown;
         }
+
+        // null и "" — одно и то же «поля нет».
+        private static bool SameText(string a, string b) => (a ?? string.Empty) == (b ?? string.Empty);
 
         private static bool IsRestorable(BannerImpressionBatch item, long minTsMs)
         {
@@ -448,6 +487,20 @@ namespace AMZNGoDSDK.Runtime
 
         /// <summary>Сумма известной выручки в 1e-12 USD; 0 при <see cref="RevenueKnown"/> = false.</summary>
         public long RevenuePicoUsd;
+
+        // Поля 1.1.0. Часть ключа пачки; пустая строка — поля в событии нет.
+
+        /// <summary><c>iap</c> / <c>store</c>; только кросс-промо.</summary>
+        public string Mode;
+
+        /// <summary>Название креатива; только кросс-промо.</summary>
+        public string CreativeTitle;
+
+        /// <summary>Мини-игра, в которой был игрок на показе; только кросс-промо.</summary>
+        public string DonorMiniGame;
+
+        /// <summary>Группа теста на момент показа — уходит как <c>ab_group</c>.</summary>
+        public string AbGroup;
 
         public BannerImpressionBatch Clone() => (BannerImpressionBatch)MemberwiseClone();
     }

@@ -35,6 +35,10 @@ namespace AMZNGoDSDK.Runtime
         bool TryPurchase(string sku, out string requestId, out string error);
         bool TryGetPurchaseUpdates(bool reset, out string requestId, out string error);
         bool TryNotifyFulfillment(string receiptId, out string error);
+
+        // Режим Appstore SDK (SANDBOX / PRODUCTION): по нему BI отделяет тестовые покупки.
+        // Editor-стаб отдаёт "{}" — тогда mode == null при успешном вызове.
+        bool TryGetAppstoreSdkMode(out string mode);
     }
 
     internal sealed class AmazonIapV2Gateway : IIapServiceGateway
@@ -111,6 +115,24 @@ namespace AMZNGoDSDK.Runtime
                 ReceiptId = receiptId,
                 FulfillmentResult = "FULFILLED",
             }), out error);
+        }
+
+        public bool TryGetAppstoreSdkMode(out string mode)
+        {
+            mode = null;
+
+            if (_service == null)
+                return false;
+
+            try
+            {
+                mode = _service.GetAppstoreSDKMode()?.AppstoreSDKMode;
+                return true;
+            }
+            catch (Exception)
+            {
+                return false;
+            }
         }
 
         private bool Call(Action action, out string error)

@@ -19,6 +19,11 @@ namespace AMZNGoDSDK.Runtime
         public bool Enabled;
         public int TermDays;          // только для подписок; 0 = не задан (IAP-15)
         public int TestTermMinutes;   // ТЕСТ: > 0 заменяет TermDays в расчёте периодов
+        public string DisplayName;
+        public string MiniGameId;     // только NonConsumable; null = обычный товар, не мини-игра хаба
+        public float PriceUsd;        // базовая цена из настроек (мини-игры); 0 = не задано
+
+        public bool IsMiniGame => !string.IsNullOrEmpty(MiniGameId);
 
         /// <summary>Срок периода в днях для калькулятора: тестовый срок в минутах (если
         /// задан) выражается дробными днями — математика периодов и так на double.</summary>
@@ -41,6 +46,15 @@ namespace AMZNGoDSDK.Runtime
         private readonly List<string> _catalogRequestSkus = new();
         private readonly HashSet<string> _longLivedSkus = new();
         private readonly Dictionary<string, ProductData> _productDataCache = new();
+        private readonly List<IapMiniGameProduct> _miniGames = new();
+        private readonly HashSet<string> _miniGameIds = new();
+
+        /// <summary>Configure уже вызывался с настройками: каталог мини-игр можно читать.</summary>
+        public bool IsConfigured { get; private set; }
+
+        /// <summary>Мини-игры хаба — NonConsumable с непустым MiniGameId, в порядке настроек.
+        /// Каталог из сборки: доступен без сети и до ответа стора.</summary>
+        public IReadOnlyList<IapMiniGameProduct> MiniGameProducts => _miniGames;
 
         /// <summary>Подписки и разовые покупки — права, выражаемые снапшотом сверки.</summary>
         public ISet<string> LongLivedSkus => _longLivedSkus;
@@ -52,9 +66,14 @@ namespace AMZNGoDSDK.Runtime
             _bySku.Clear();
             _catalogRequestSkus.Clear();
             _longLivedSkus.Clear();
+            _miniGames.Clear();
+            _miniGameIds.Clear();
+            IsConfigured = false;
 
             if (settings == null)
                 return;
+
+            IsConfigured = true;
 
             if (settings.SubscriptionProducts != null)
                 foreach (var p in settings.SubscriptionProducts)
@@ -69,15 +88,18 @@ namespace AMZNGoDSDK.Runtime
             if (settings.NonConsumableProducts != null)
                 foreach (var p in settings.NonConsumableProducts)
                     if (p != null)
-                        Register(p.ProductId, IapProductKind.NonConsumable, p.Enabled, 0, 0);
+                        Register(p.ProductId, IapProductKind.NonConsumable, p.Enabled, 0, 0,
+                            p.DisplayName, p.MiniGameId, p.PriceUsd);
         }
 
-        private void Register(string sku, IapProductKind kind, bool enabled, int termDays, int testTermMinutes)
+        private void Register(string sku, IapProductKind kind, bool enabled, int termDays, int testTermMinutes,
+            string displayName = null, string miniGameId = null, float priceUsd = 0f)
         {
             if (string.IsNullOrWhiteSpace(sku))
                 return;
 
             sku = sku.Trim();
+            miniGameId = string.IsNullOrWhiteSpace(miniGameId) ? null : miniGameId.Trim();
 
             if (_bySku.ContainsKey(sku))
             {
@@ -92,6 +114,17 @@ namespace AMZNGoDSDK.Runtime
                 Debug.LogWarning($"[AMZNGoDSDK] TEST term active for '{sku}': {testTermMinutes} min instead of " +
                                  $"{termDays} d. Must be 0 in a production config (SDK Settings → Term minutes (TEST)).");
 
+            // Повтор MiniGameId режет валидация окна настроек; здесь страховка: второй товар
+            // с тем же id остаётся обычной разовой покупкой, в хаб не попадает.
+            if (miniGameId != null && !_miniGameIds.Add(miniGameId))
+            {
+                Debug.LogWarning($"[AMZNGoDSDK] Duplicate MiniGameId in settings: {miniGameId} (product {sku})");
+                miniGameId = null;
+            }
+
+            if (float.IsNaN(priceUsd) || float.IsInfinity(priceUsd) || priceUsd < 0f)
+                priceUsd = 0f;
+
             _bySku[sku] = new IapConfiguredProduct
             {
                 ProductId = sku,
@@ -99,7 +132,13 @@ namespace AMZNGoDSDK.Runtime
                 Enabled = enabled,
                 TermDays = termDays,
                 TestTermMinutes = testTermMinutes,
+                DisplayName = displayName,
+                MiniGameId = miniGameId,
+                PriceUsd = miniGameId != null ? priceUsd : 0f,
             };
+
+            if (miniGameId != null)
+                _miniGames.Add(new IapMiniGameProduct(miniGameId, sku, displayName, enabled, priceUsd));
 
             if (kind != IapProductKind.Consumable)
                 _longLivedSkus.Add(sku);
@@ -161,6 +200,13 @@ namespace AMZNGoDSDK.Runtime
 
             return false;
         }
+
+        /// <summary>SKU — мини-игра хаба (NonConsumable с MiniGameId), независимо от Enabled.</summary>
+        public bool IsMiniGameSku(string sku) => TryResolve(sku, out var product) && product.IsMiniGame;
+
+        /// <summary>MiniGameId по SKU или null, если SKU — не мини-игра.</summary>
+        public string GetMiniGameId(string sku) =>
+            TryResolve(sku, out var product) && product.IsMiniGame ? product.MiniGameId : null;
 
         /// <summary>Единственное место, где Enabled влияет на поведение (IAP-08).</summary>
         public bool CanBuy(string sku) => TryResolve(sku, out var product) && product.Enabled;

@@ -140,6 +140,19 @@ namespace AMZNGoDSDK.Runtime
             return _stored.TryGetValue(sku, out var c) && c == 'E';
         }
 
+        /// <summary>
+        /// Владение мини-игрой хаба: сохранённое 'E' или 'G'. Грейс ('E' → 'G' после недели
+        /// без сверки) разовую покупку здесь НЕ закрывает: планшет без сети неделю иначе
+        /// терял бы оплаченные мини-игры. Закрывает только снапшот сверки ('N': возврат
+        /// или отмена, подтверждённые Amazon).
+        /// </summary>
+        public bool HasStoredAccessOrGrace(string sku)
+        {
+            if (string.IsNullOrEmpty(sku))
+                return false;
+            return _stored.TryGetValue(sku, out var c) && (c == 'E' || c == 'G');
+        }
+
         public IapEntitlement GetEntitlement(string sku) =>
             new IapEntitlement(sku, GetState(sku), GetEffectiveAccess(sku), _reconciledAtUtc);
 

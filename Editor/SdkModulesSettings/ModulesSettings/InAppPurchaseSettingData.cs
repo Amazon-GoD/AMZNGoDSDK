@@ -60,5 +60,11 @@ namespace AMZNGoDSDK.Editor
         public string ProductId;
         public string DisplayName;
         public bool Enabled = true;
+
+        /// <summary>Id мини-игры хаба (^[a-z0-9_]{1,40}$, уникальный); пусто — обычный товар.</summary>
+        public string MiniGameId;
+
+        /// <summary>Базовая цена товара в консоли Amazon, USD; 0 = не задано. Цену не назначает.</summary>
+        public float PriceUsd;
     }
 }

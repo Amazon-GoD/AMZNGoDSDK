@@ -43,6 +43,27 @@ namespace AMZNGoDSDK.Runtime
         private readonly IapEntitlementStore _entitlements = new();
         private readonly IapAnalytics _analytics = new();
 
+        // Хаб мини-игр (разовые покупки с MiniGameId): журнал попыток на диске, исходы
+        // покупок и таймер «ответ не пришёл». Обычные товары этот код не задевает.
+        private readonly IapAttemptJournal _attempts = new();
+        private readonly IapNoResponseTimer _noResponse = new();
+        private IapHubPurchaseTracker _hub;
+        private string _appstoreSdkMode = "unknown";
+        private bool _reconciledOnceLoaded;
+        private bool _reconciledOnce;
+        private float _lastOpenAttemptsReconcileRealtime = float.NegativeInfinity;
+
+        // Набор открытых (E/G) мини-игр на момент последнего оповещения; null — в этой
+        // сессии оповещения ещё не было (первое — после первой сверки).
+        private HashSet<string> _ownedMiniGames;
+
+        private readonly List<Action<IapPurchaseOutcome>> _purchaseResultListeners = new();
+        private readonly List<Action> _miniGamesOwnedChangedListeners = new();
+
+        // Отладочные покупки (редактор и debug-сборки): SKU, по которым открыт диалог.
+        private readonly HashSet<string> _debugInFlight = new();
+        private static InAppPurchaseModule _instance;
+
         private IapRetryScheduler _reconcileRetry;
         private IapRetryScheduler _catalogRetry;
 
@@ -89,6 +110,7 @@ namespace AMZNGoDSDK.Runtime
         {
             settings = iapSettings;
             Enabled = iapSettings.Enabled;
+            _instance = this;
         }
 
         #region Initialization
@@ -110,6 +132,8 @@ namespace AMZNGoDSDK.Runtime
             IapReceiptJournal.MigrateIfNeeded(_catalog.LongLivedSkus);
             _journal.Load();
             _entitlements.Load();
+            _attempts.Load();
+            PurgeExpiredAttempts();   // без доверенного времени — no-op, повтор в OnTrustedTimeAvailable
 
             // Грейс на старте НЕ проверяется (IAP-32): до первой сверки отметка старая по
             // определению, и вернувшийся через неделю игрок с сетью получал бы мигание
@@ -136,6 +160,7 @@ namespace AMZNGoDSDK.Runtime
                 }
 
                 _serviceReady = true;
+                ReadAppstoreSdkMode();
             }
 
             // Идемпотентно: список запроса каталога наполняется заново при каждом вызове,
@@ -233,11 +258,29 @@ namespace AMZNGoDSDK.Runtime
 
         #region Purchase
 
-        public void BuyProduct(string productId)
+        public void BuyProduct(string productId) => BuyProduct(productId, null);
+
+        /// <summary>
+        /// Покупка с контекстом мини-игры хаба (тап по креативу или UNLOCK в хабе). ctx == null —
+        /// обычная покупка игры, поведение прежнее. С контекстом каждая попытка первым шагом
+        /// пишется в журнал на диск, а любой её исход, включая локальную блокировку, приходит
+        /// слушателям <see cref="AddPurchaseResultListener"/> и в cp_iap_purchase_result.
+        /// </summary>
+        public void BuyProduct(string productId, IapPurchaseContext ctx)
         {
             productId ??= "unknown";                     // единая нормализация ключа SKU в воронке
 
             _analytics.PurchaseRequested(productId);     // ПЕРВОЙ строкой — каждое нажатие (IAP-29)
+
+            // Запись clicked — до локальных проверок и сразу на диск: приложение могут убить
+            // на диалоге Amazon, а источник покупки потеряться не должен.
+            IapAttemptRecord attempt = ctx != null ? BeginHubAttempt(productId, ctx) : null;
+
+            if (attempt != null && DebugPurchasesActive && IsMiniGameSku(productId))
+            {
+                BuyProductDebug(productId, attempt);
+                return;
+            }
 
             // IAP-29: линия раздела — ушёл вызов в Amazon или нет. Локальные отказы — в
             // blocked, started шлётся только после успешного TryPurchase: инварианты
@@ -246,6 +289,7 @@ namespace AMZNGoDSDK.Runtime
             {
                 Debug.LogError("[AMZNGoDSDK] Store not initialized. Purchase impossible.");
                 _analytics.PurchaseBlocked(productId, "not_initialized");
+                HubBlocked(attempt, "not_initialized");
                 return;
             }
 
@@ -253,6 +297,7 @@ namespace AMZNGoDSDK.Runtime
             {
                 Debug.LogError($"[AMZNGoDSDK] Product not registered or disabled: {productId}");
                 _analytics.PurchaseBlocked(productId, "product_not_registered");
+                HubBlocked(attempt, "product_not_registered");
                 return;
             }
 
@@ -263,6 +308,7 @@ namespace AMZNGoDSDK.Runtime
             {
                 Debug.LogWarning($"[AMZNGoDSDK] Purchase already in progress ({_pendingPurchaseSku}), rejecting {productId}");
                 _analytics.PurchaseBlocked(productId, "purchase_in_progress");
+                HubBlocked(attempt, "purchase_in_progress");   // закрывается только своя запись
                 return;
             }
 
@@ -281,12 +327,18 @@ namespace AMZNGoDSDK.Runtime
                 _pendingTerminalReported = true;
                 _pendingPurchaseSku = null;
                 _pendingPurchaseRequestId = null;
+                HubBlocked(attempt, "exception");
                 return;
             }
 
             // Ответ приходит асинхронно (UnitySendMessage, не раньше следующего кадра),
             // поэтому записать RequestId и отправить started после вызова — безопасно.
             _pendingPurchaseRequestId = requestId;
+
+            // Журнал started + request_id (ключ сопоставления с ответом) → cp_iap_purchase_start
+            // → таймер no_response.
+            HubStarted(attempt, requestId, startNoResponseTimer: true);
+
             _analytics.PurchaseStarted(productId);       // вызов реально ушёл в Amazon (IAP-29)
         }
 
@@ -334,7 +386,14 @@ namespace AMZNGoDSDK.Runtime
                 _pendingTerminalReported = false;
             }
 
-            bool successStatus = response.Status == "SUCCESSFUL" || response.Status == "ALREADY_PURCHASED";
+            // ALREADY_ENTITLED (Appstore SDK 3.0.9) для разовой покупки значит то же «уже
+            // куплено», что ALREADY_PURCHASED: без этого он уходил без чека как no_receipt, а
+            // с чеком — как новая продажа.
+            bool alreadyStatus = response.Status == "ALREADY_PURCHASED" || response.Status == "ALREADY_ENTITLED";
+            bool successStatus = response.Status == "SUCCESSFUL" || alreadyStatus;
+
+            // Запись журнала попыток этого ответа (покупка мини-игры хаба) или null.
+            IapAttemptRecord hubAttempt = FindHubAttempt(response, pendingSku, foreign);
 
             if (successStatus)
             {
@@ -343,14 +402,15 @@ namespace AMZNGoDSDK.Runtime
                 {
                     string noReceiptSku = pendingSku ?? "unknown";
 
-                    if (response.Status == "ALREADY_PURCHASED")
+                    if (alreadyStatus)
                     {
                         // Повторное нажатие «купить»: ALREADY_PURCHASED часто приходит БЕЗ
                         // чека. Это не отказ и не продажа — в воронке already_owned (IAP-16),
                         // право подтвердит сверка. Игре — failed: ничего не выдано.
-                        Debug.Log($"[AMZNGoDSDK] Purchase ALREADY_PURCHASED without receipt: {noReceiptSku}");
+                        Debug.Log($"[AMZNGoDSDK] Purchase {response.Status} without receipt: {noReceiptSku}");
                         if (!terminalAlreadySent)
                             _analytics.PurchaseSuccess(noReceiptSku, alreadyOwned: true);
+                        HubLiveWithoutReceipt(hubAttempt, response.Status);   // already_owned без чека
                         StartReconcile(null);
                         if (!foreign)
                             SafeInvokePurchaseFailed(noReceiptSku);
@@ -362,6 +422,7 @@ namespace AMZNGoDSDK.Runtime
                     Debug.LogWarning($"[AMZNGoDSDK] Purchase {response.Status} without receipt: {noReceiptSku}");
                     if (!terminalAlreadySent)
                         _analytics.PurchaseFailed(noReceiptSku, "no_receipt");
+                    HubLiveWithoutReceipt(hubAttempt, response.Status);   // error/no_receipt → awaiting_receipt
                     StartReconcile(null);
                     if (!foreign)
                         SafeInvokePurchaseFailed(noReceiptSku);
@@ -369,7 +430,7 @@ namespace AMZNGoDSDK.Runtime
                 }
 
                 string sku = string.IsNullOrEmpty(receipt.Sku) ? (pendingSku ?? "unknown") : receipt.Sku;
-                bool alreadyOwned = response.Status == "ALREADY_PURCHASED";
+                bool alreadyOwned = alreadyStatus;
 
                 Debug.Log($"[AMZNGoDSDK] Purchase {response.Status}: {sku}");
 
@@ -386,6 +447,7 @@ namespace AMZNGoDSDK.Runtime
                     Debug.LogError($"[AMZNGoDSDK] Live receipt processing threw for {sku}: {e}");
                     if (!terminalAlreadySent)
                         _analytics.PurchaseFailed(sku, "exception");
+                    HubLiveError(hubAttempt, response.Status, "exception");
                     StartReconcile(null);   // чек не подтверждён — вернётся в истории
                     if (!foreign)
                         SafeInvokePurchaseFailed(sku);
@@ -404,6 +466,7 @@ namespace AMZNGoDSDK.Runtime
                     // UI покупки. Чек не закрыт и вернётся сверкой, когда конфиг починят.
                     if (!terminalAlreadySent)
                         _analytics.PurchaseFailed(sku, "receipt_not_processed");
+                    HubLiveError(hubAttempt, response.Status, "receipt_not_processed");
                     StartReconcile(null);
                     if (!foreign)
                         SafeInvokePurchaseFailed(sku);
@@ -414,6 +477,11 @@ namespace AMZNGoDSDK.Runtime
                 // повторная покупка того, чем игрок уже владеет, — не продажа.
                 if (!terminalAlreadySent)
                     _analytics.PurchaseSuccess(sku, alreadyOwned);
+
+                // Мини-игра хаба: success_new / already_owned (и случай ALREADY_* с чеком
+                // чужой попытки), затем «набор открытых изменился».
+                HubLiveReceipt(hubAttempt, sku, response, receipt);
+                RefreshOwnedMiniGames(establish: false);
 
                 // Duplicate — повторный чек уже выданного расходуемого (дублированный ответ
                 // нативки): терминальный колбэк по нему уже был, второй OnPurchaseComplete
@@ -431,6 +499,10 @@ namespace AMZNGoDSDK.Runtime
                 Debug.LogWarning($"[AMZNGoDSDK] Purchase failed: {sku} - {response.Status}");
                 if (!terminalAlreadySent)
                     _analytics.PurchaseFailed(sku, IapAnalytics.MapAmazonStatus(response.Status));
+
+                // PENDING → pending (ждём родителя), FAILED → failed_or_cancelled, прочее — по статусу.
+                HubLiveWithoutReceipt(hubAttempt, response.Status);
+
                 if (!foreign)
                     SafeInvokePurchaseFailed(sku);
             }
@@ -687,6 +759,9 @@ namespace AMZNGoDSDK.Runtime
             // 2. Права — снапшотом целиком: единственное место, где право может стать NotEntitled.
             var diff = _entitlements.ApplySnapshot(result, _catalog.LongLivedSkus, DateTime.UtcNow);
 
+            // Полная сверка применена: на этой установке известно, чем игрок владеет.
+            MarkReconciledOnce();
+
             _lastReceipts = result.Receipts;
             _lastReconcileRealtime = Time.realtimeSinceStartup;
             _journal.SaveIfDirty();
@@ -712,6 +787,11 @@ namespace AMZNGoDSDK.Runtime
                 _analytics.AccessRevoked(sku, reason);
                 RaiseRevoked(sku);
             }
+
+            // Хаб мини-игр: чеки → результаты покупок (попытка, убитая на диалоге; одобрение
+            // родителя; restored), затем «набор открытых изменился».
+            ReportHubReconcileReceipts(result);
+            RefreshOwnedMiniGames(establish: true);
 
             _reconcileRetry.OnSuccess();
             CompleteRestoreCallbacks(true);
@@ -973,6 +1053,8 @@ namespace AMZNGoDSDK.Runtime
 
         private void OnTrustedTimeAvailable()
         {
+            PurgeExpiredAttempts();
+
             if (_lastReceipts == null)
                 return;
 
@@ -1007,10 +1089,42 @@ namespace AMZNGoDSDK.Runtime
             _catalogRetry?.ResumeAfterActivation();
         }
 
+        private void OnDestroy()
+        {
+            if (ReferenceEquals(_instance, this))
+                _instance = null;
+        }
+
+        private void Update()
+        {
+            if (!_noResponse.HasEntries)
+                return;
+
+            // 90 с ПЕРЕДНЕГО ПЛАНА без ответа на покупку мини-игры → no_response и сверка.
+            var expired = _noResponse.Tick(Time.realtimeSinceStartup);
+            if (expired == null)
+                return;
+
+            foreach (var clickId in expired)
+            {
+                try
+                {
+                    if (Hub.NoResponse(clickId) && _serviceReady)
+                        StartReconcile(null);
+                }
+                catch (Exception e)
+                {
+                    Debug.LogError($"[AMZNGoDSDK] no_response report threw: {e}");
+                }
+            }
+        }
+
         private void OnApplicationPause(bool paused)
         {
             if (!Enabled)
                 return;
+
+            _noResponse.SetPaused(paused, Time.realtimeSinceStartup);
 
             if (paused)
             {
@@ -1024,7 +1138,12 @@ namespace AMZNGoDSDK.Runtime
 
         private void OnApplicationFocus(bool focused)
         {
-            if (Enabled && focused)
+            if (!Enabled)
+                return;
+
+            _noResponse.SetFocused(focused, Time.realtimeSinceStartup);
+
+            if (focused)
                 OnForeground();
         }
 
@@ -1062,9 +1181,19 @@ namespace AMZNGoDSDK.Runtime
             if (!SdkTrustedTime.HasFreshTime)
                 StartCoroutine(SdkTrustedTime.FetchOnce());
 
+            // Пока открыты попытки покупки мини-игр (ждём родителя, ждём чек, покупка без
+            // ответа) — сверка на КАЖДОМ фореграунде, но не чаще раза в минуту: одобрение
+            // родителя иначе доезжало бы до игры только с пятиминутной пересверкой.
+            float now = Time.realtimeSinceStartup;
+            bool openAttempts = now - _lastOpenAttemptsReconcileRealtime >= IapHubConfig.OpenAttemptsReconcileIntervalSeconds
+                                && now - _lastReconcileRealtime >= IapHubConfig.OpenAttemptsReconcileIntervalSeconds
+                                && HasAttemptsAwaitingReconcile();
+            if (openAttempts)
+                _lastOpenAttemptsReconcileRealtime = now;
+
             // Продление, случившееся пока приложение было в фоне, иначе не заметить до
             // перезапуска процесса (IAP-11).
-            if (Time.realtimeSinceStartup - _lastReconcileRealtime > ReconcileStaleSeconds)
+            if (now - _lastReconcileRealtime > ReconcileStaleSeconds || openAttempts)
                 StartReconcile(null);
         }
 
@@ -1077,6 +1206,8 @@ namespace AMZNGoDSDK.Runtime
             IsInitialized = false;
             SdkTrustedTime.OnFirstFreshTime -= OnTrustedTimeAvailable;
             _gateway?.ReleaseListeners();
+            _noResponse.Clear();
+            _debugInFlight.Clear();
             CompleteRestoreCallbacks(false);
             HideSubscriptionBanner();
         }
@@ -1197,11 +1328,569 @@ namespace AMZNGoDSDK.Runtime
             _entitlements.GetEffectiveAccess(productId);
 
         public bool HasEverPurchased(string productId) =>
-            _entitlements.HasEverPurchased(productId);
+            _entitlements.HasEverPurchased(productId) || IsDebugOwned(productId);
 
         public ProductData GetProduct(string productId) => _catalog.GetProduct(productId);
 
         public IEnumerable<ProductData> GetAllProducts() => _catalog.GetAllProducts();
+
+        #endregion
+
+        #region Mini-game hub
+
+        // Мини-игра хаба — разовая покупка (NonConsumable) с непустым MiniGameId в настройках
+        // сборки. Каталог есть сразу, без сети и до Initialize: он в сборке.
+
+        /// <summary>Мини-игры из настроек сборки, в порядке настроек (включая выключенные).</summary>
+        public IReadOnlyList<IapMiniGameProduct> GetMiniGameProducts()
+        {
+            EnsureCatalogConfigured();
+            return _catalog.MiniGameProducts;
+        }
+
+        public bool IsMiniGameSku(string sku)
+        {
+            EnsureCatalogConfigured();
+            return _catalog.IsMiniGameSku(sku);
+        }
+
+        /// <summary>
+        /// Владение мини-игрой: сохранённое 'E' или 'G'. В отличие от <see cref="HasReceipt"/>
+        /// неделя без сверки доступ не снимает — закрывает только снапшот сверки (возврат
+        /// или отмена, подтверждённые Amazon).
+        /// </summary>
+        public bool IsOwnedOrInGrace(string sku) =>
+            _entitlements.HasStoredAccessOrGrace(sku) || IsDebugOwned(sku);
+
+        /// <summary>
+        /// На этой установке уже применялась полная сверка с Amazon: известно, чем игрок
+        /// владеет (флаг переживает перезапуск, в отличие от <see cref="IsRestored"/>).
+        /// </summary>
+        public bool HasReconciledOnThisInstall
+        {
+            get
+            {
+                if (DebugPurchasesActive)
+                    return true;   // при отладочных покупках владение известно по определению
+
+                if (!_reconciledOnceLoaded)
+                {
+                    _reconciledOnceLoaded = true;
+                    _reconciledOnce = PlayerPrefs.GetInt(IapPrefsKeys.ReconciledOnce, 0) == 1;
+                }
+
+                return _reconciledOnce;
+            }
+        }
+
+        /// <summary>Режим Appstore SDK (SANDBOX / PRODUCTION), прочитанный при инициализации; "unknown", если не удалось.</summary>
+        public string AppstoreSdkMode => _appstoreSdkMode;
+
+        /// <summary>Есть открытая попытка покупки этого SKU, ждущая одобрения родителя, моложе maxAgeDays.</summary>
+        public bool HasOpenPendingAttempt(string sku, double maxAgeDays)
+        {
+            try
+            {
+                return _attempts.HasOpenPending(sku, maxAgeDays, DeviceNowMs(), TrustedNowMs());
+            }
+            catch (Exception e)
+            {
+                Debug.LogWarning($"[AMZNGoDSDK] IAP attempt journal read failed: {e.Message}");
+                return false;
+            }
+        }
+
+        /// <summary>Покупка этого SKU начата, и по ней ещё нет ни результата, ни no_response.</summary>
+        public bool IsPurchaseInFlight(string sku) =>
+            !string.IsNullOrEmpty(sku) && (_noResponse.IsInFlight(sku) || _debugInFlight.Contains(sku));
+
+        /// <summary>
+        /// Каждый исход попытки покупки мини-игры: живой ответ, локальная блокировка, pending,
+        /// no_response и результаты, найденные сверкой (включая Restored). Без доигрывания.
+        /// </summary>
+        public void AddPurchaseResultListener(Action<IapPurchaseOutcome> listener)
+        {
+            if (listener != null && !_purchaseResultListeners.Contains(listener))
+                _purchaseResultListeners.Add(listener);
+        }
+
+        public void RemovePurchaseResultListener(Action<IapPurchaseOutcome> listener)
+        {
+            if (listener != null)
+                _purchaseResultListeners.Remove(listener);
+        }
+
+        /// <summary>
+        /// Набор открытых (E/G) мини-игр изменился: покупка, сверка, возврат. Первый раз —
+        /// после первой сверки в сессии. Переход 'E' → 'G' набор не меняет.
+        /// </summary>
+        public void AddMiniGamesOwnedChangedListener(Action listener)
+        {
+            if (listener != null && !_miniGamesOwnedChangedListeners.Contains(listener))
+                _miniGamesOwnedChangedListeners.Add(listener);
+        }
+
+        public void RemoveMiniGamesOwnedChangedListener(Action listener)
+        {
+            if (listener != null)
+                _miniGamesOwnedChangedListeners.Remove(listener);
+        }
+
+        private void EnsureCatalogConfigured()
+        {
+            if (!_catalog.IsConfigured && settings != null)
+                _catalog.Configure(settings);
+        }
+
+        private static long DeviceNowMs() => DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+
+        private static readonly DateTime UnixEpochUtc = new DateTime(1970, 1, 1, 0, 0, 0, DateTimeKind.Utc);
+
+        /// <summary>Доверенное время в мс или 0, пока в сессии его нет.</summary>
+        private static long TrustedNowMs()
+        {
+            var now = SdkTrustedTime.UtcNow;
+            return now == null ? 0 : (long)(now.Value - UnixEpochUtc).TotalMilliseconds;
+        }
+
+        private IapHubPurchaseTracker Hub
+        {
+            get
+            {
+                if (_hub != null)
+                    return _hub;
+
+                _hub = new IapHubPurchaseTracker(_attempts)
+                {
+                    DeviceNowMs = DeviceNowMs,
+                    TrustedNowMs = TrustedNowMs,
+                    ResolveMiniGameId = sku =>
+                    {
+                        EnsureCatalogConfigured();
+                        return _catalog.GetMiniGameId(sku);
+                    },
+                    ResolvePriceDisplay = sku => _catalog.GetProduct(sku)?.Price,
+                    ResolvePriceUsd = sku => _catalog.TryResolve(sku, out var product) ? product.PriceUsd : 0f,
+                    AppstoreSdkMode = () => _appstoreSdkMode,
+                    SendStart = SendHubPurchaseStart,
+                    SendResult = SendHubPurchaseResult,
+                    Outcome = RaisePurchaseResult,
+                };
+                return _hub;
+            }
+        }
+
+        // Отправка на бэкенд — как ReportIapLink: модуль аналитики из реестра. Исключения
+        // ловит трекер: строка аналитики не может ломать покупку. Аналитики нет (выключена
+        // при сборке или в настройках, не поднята) — событие считается принятым, журнал
+        // продвигается: иначе попытки не закрывались бы никогда.
+
+        private static bool SendHubPurchaseStart(IapPurchaseEventData data)
+        {
+#if AMZN_ANALYTICS_ENABLED
+            var analytics = SdkModuleRegistry.Get<AnalyticsModule>();
+            return analytics == null || !analytics.Enabled || analytics.TrackIapPurchaseStart(data);
+#else
+            return true;
+#endif
+        }
+
+        private static bool SendHubPurchaseResult(IapPurchaseEventData data)
+        {
+#if AMZN_ANALYTICS_ENABLED
+            var analytics = SdkModuleRegistry.Get<AnalyticsModule>();
+            return analytics == null || !analytics.Enabled || analytics.TrackIapPurchaseResult(data);
+#else
+            return true;
+#endif
+        }
+
+        private void ReadAppstoreSdkMode()
+        {
+            try
+            {
+                if (_gateway.TryGetAppstoreSdkMode(out var mode) && !string.IsNullOrEmpty(mode))
+                    _appstoreSdkMode = mode;
+            }
+            catch (Exception e)
+            {
+                Debug.LogWarning($"[AMZNGoDSDK] GetAppstoreSDKMode failed: {e.Message}");
+            }
+        }
+
+        private void MarkReconciledOnce()
+        {
+            if (_reconciledOnceLoaded && _reconciledOnce)
+                return;
+
+            _reconciledOnceLoaded = true;
+            _reconciledOnce = true;
+            PlayerPrefs.SetInt(IapPrefsKeys.ReconciledOnce, 1);
+            PlayerPrefs.Save();
+        }
+
+        private void PurgeExpiredAttempts()
+        {
+            try
+            {
+                int removed = _attempts.PurgeExpired(DeviceNowMs(), TrustedNowMs());
+                if (removed > 0)
+                    Debug.Log($"[AMZNGoDSDK] IAP attempt journal: {removed} expired attempt(s) dropped");
+            }
+            catch (Exception e)
+            {
+                Debug.LogWarning($"[AMZNGoDSDK] IAP attempt journal purge failed: {e.Message}");
+            }
+        }
+
+        private bool HasAttemptsAwaitingReconcile()
+        {
+            try
+            {
+                return _attempts.NeedsFrequentReconcile(DeviceNowMs());
+            }
+            catch (Exception)
+            {
+                return false;
+            }
+        }
+
+        // Обёртки ниже — под try/catch: журнал и события хаба не могут ломать покупку.
+
+        private IapAttemptRecord BeginHubAttempt(string sku, IapPurchaseContext ctx)
+        {
+            try
+            {
+                return Hub.Begin(sku, ctx, HasEverPurchased(sku));
+            }
+            catch (Exception e)
+            {
+                Debug.LogError($"[AMZNGoDSDK] IAP attempt journal write threw for {sku}: {e}");
+                return null;
+            }
+        }
+
+        private void HubBlocked(IapAttemptRecord attempt, string reason)
+        {
+            if (attempt == null)
+                return;
+
+            try { Hub.Blocked(attempt, reason); }
+            catch (Exception e) { Debug.LogError($"[AMZNGoDSDK] Purchase result (blocked) report threw: {e}"); }
+        }
+
+        private void HubStarted(IapAttemptRecord attempt, string requestId, bool startNoResponseTimer)
+        {
+            if (attempt == null)
+                return;
+
+            try
+            {
+                Hub.Started(attempt, requestId);
+                if (startNoResponseTimer)
+                    _noResponse.Start(attempt.ClickId, attempt.Sku, Time.realtimeSinceStartup);
+            }
+            catch (Exception e)
+            {
+                Debug.LogError($"[AMZNGoDSDK] Purchase start report threw: {e}");
+            }
+        }
+
+        /// <summary>Ответ на покупку → запись журнала (RequestId → SKU чека → SKU текущей покупки).</summary>
+        private IapAttemptRecord FindHubAttempt(PurchaseResponse response, string pendingSku, bool foreign)
+        {
+            try
+            {
+                var attempt = Hub.FindForResponse(response.RequestId, response.PurchaseReceipt?.Sku, pendingSku, foreign);
+                if (attempt != null)
+                    _noResponse.Stop(attempt.ClickId);   // ответ пришёл
+                return attempt;
+            }
+            catch (Exception e)
+            {
+                Debug.LogError($"[AMZNGoDSDK] IAP attempt journal lookup threw: {e}");
+                return null;
+            }
+        }
+
+        private void HubLiveWithoutReceipt(IapAttemptRecord attempt, string status)
+        {
+            if (attempt == null)
+                return;   // ответ без чека и без записи — не попытка мини-игры
+
+            try { Hub.LiveWithoutReceipt(attempt, status); }
+            catch (Exception e) { Debug.LogError($"[AMZNGoDSDK] Purchase result report threw: {e}"); }
+        }
+
+        private void HubLiveError(IapAttemptRecord attempt, string status, string reason)
+        {
+            if (attempt == null)
+                return;
+
+            try { Hub.LiveError(attempt, status, reason); }
+            catch (Exception e) { Debug.LogError($"[AMZNGoDSDK] Purchase result report threw: {e}"); }
+        }
+
+        private void HubLiveReceipt(IapAttemptRecord attempt, string sku, PurchaseResponse response, PurchaseReceipt receipt)
+        {
+            try
+            {
+                // Id покупателя — из ответа, на котором пришёл чек, иначе последний известный.
+                string userId = !string.IsNullOrEmpty(response.AmazonUserData?.UserId)
+                    ? response.AmazonUserData.UserId
+                    : _amazonUserId;
+
+                Hub.LiveReceipt(attempt, sku, response.Status, receipt.ReceiptId, receipt.PurchaseDate, userId);
+            }
+            catch (Exception e)
+            {
+                Debug.LogError($"[AMZNGoDSDK] Purchase result report threw: {e}");
+            }
+        }
+
+        /// <summary>
+        /// Проход по действующим чекам полной сверки: неотчитанный чек мини-игры (или SKU
+        /// открытой попытки) даёт результат по своей попытке либо restored.
+        /// </summary>
+        private void ReportHubReconcileReceipts(IapReconcileResult result)
+        {
+            try
+            {
+                // Попытку покупки в полёте сверка пропускает: её закроет живой ответ.
+                IapAttemptRecord inFlight = null;
+                if (_pendingPurchaseSku != null
+                    && Time.realtimeSinceStartup - _pendingPurchaseStartedRealtime < PendingPurchaseWindowSeconds)
+                    inFlight = _attempts.FindInFlight(_pendingPurchaseRequestId, _pendingPurchaseSku);
+
+                foreach (var receipt in result.Receipts)
+                {
+                    if (receipt.CancelDate != 0)
+                        continue;
+
+                    try
+                    {
+                        Hub.ReconcileReceipt(receipt.Sku, receipt.ReceiptId, receipt.PurchaseDate, _amazonUserId, inFlight);
+                    }
+                    catch (Exception e)
+                    {
+                        Debug.LogError($"[AMZNGoDSDK] Purchase result report for receipt {receipt.ReceiptId} threw: {e}");
+                    }
+                }
+            }
+            catch (Exception e)
+            {
+                Debug.LogError($"[AMZNGoDSDK] Purchase results after reconciliation threw: {e}");
+            }
+        }
+
+        private void RaisePurchaseResult(IapPurchaseOutcome outcome)
+        {
+            // Любой результат, кроме самого no_response, снимает попытку с таймера.
+            if (outcome.Result != MiniGamePurchaseOutcome.NoResponse && !string.IsNullOrEmpty(outcome.Context?.ClickId))
+                _noResponse.Stop(outcome.Context.ClickId);
+
+            foreach (var listener in _purchaseResultListeners.ToArray())
+            {
+                try { listener(outcome); }
+                catch (Exception e) { Debug.LogError($"[AMZNGoDSDK] Purchase result listener threw: {e}"); }
+            }
+        }
+
+        /// <summary>
+        /// Сравнивает набор открытых мини-игр с прошлым оповещением и сообщает об изменении.
+        /// establish: можно ли этим вызовом сделать ПЕРВОЕ оповещение сессии (сверка — да;
+        /// живая покупка до первой сверки — нет, сверка следом сообщит сама).
+        /// </summary>
+        private void RefreshOwnedMiniGames(bool establish, bool force = false)
+        {
+            try
+            {
+                if (_ownedMiniGames == null && !establish)
+                    return;
+
+                var current = new HashSet<string>();
+                foreach (var product in GetMiniGameProducts())
+                    if (IsOwnedOrInGrace(product.Sku))
+                        current.Add(product.Sku);
+
+                bool changed = force || _ownedMiniGames == null || !_ownedMiniGames.SetEquals(current);
+                _ownedMiniGames = current;
+                if (!changed)
+                    return;
+
+                foreach (var listener in _miniGamesOwnedChangedListeners.ToArray())
+                {
+                    try { listener(); }
+                    catch (Exception e) { Debug.LogError($"[AMZNGoDSDK] MiniGamesOwnedChanged listener threw: {e}"); }
+                }
+            }
+            catch (Exception e)
+            {
+                Debug.LogError($"[AMZNGoDSDK] MiniGamesOwnedChanged threw: {e}");
+            }
+        }
+
+        #endregion
+
+        #region Debug purchases
+
+        // Покупки мини-игр без Amazon — для проверки хаба в редакторе и debug-сборках.
+        // В релизной сборке путь выключен целиком, что бы ни было записано в делегат.
+
+        /// <summary>
+        /// Отладочный диалог покупки: (sku, confirm). confirm(true) — «купил», confirm(false) —
+        /// «отменил»; повторный вызов confirm игнорируется. Работает только в редакторе и
+        /// debug-сборках (см. <see cref="DebugPurchasesActive"/>).
+        /// </summary>
+        public static Action<string, Action<bool>> DebugPurchaseDialog { get; set; }
+
+        private static bool DebugPurchasesAllowed => Application.isEditor || Debug.isDebugBuild;
+
+        /// <summary>Покупки мини-игр идут через <see cref="DebugPurchaseDialog"/>, а не через Amazon.</summary>
+        public static bool DebugPurchasesActive => DebugPurchasesAllowed && DebugPurchaseDialog != null;
+
+        // SKU, «купленные» отладочно. Отдельно от стора прав: снапшот настоящей сверки их
+        // не видит и не снимает.
+        private static HashSet<string> _debugOwned;
+
+        private static HashSet<string> DebugOwned()
+        {
+            if (_debugOwned != null)
+                return _debugOwned;
+
+            _debugOwned = new HashSet<string>();
+            var raw = PlayerPrefs.GetString(IapPrefsKeys.DebugOwned, "");
+            foreach (var sku in raw.Split(new[] { IapPrefsKeys.LineSep }, StringSplitOptions.RemoveEmptyEntries))
+                _debugOwned.Add(sku);
+            return _debugOwned;
+        }
+
+        private static void SaveDebugOwned()
+        {
+            PlayerPrefs.SetString(IapPrefsKeys.DebugOwned, string.Join(IapPrefsKeys.LineSep.ToString(), DebugOwned()));
+            PlayerPrefs.Save();
+        }
+
+        private static bool IsDebugOwned(string sku) =>
+            !string.IsNullOrEmpty(sku) && DebugPurchasesAllowed && DebugOwned().Contains(sku);
+
+        /// <summary>
+        /// Сброс отладочных покупок: набор «купленных» SKU, журнал попыток и список отчитанных
+        /// чеков. Затем MiniGamesOwnedChanged, если модуль поднят. Только редактор и debug-сборки.
+        /// </summary>
+        public static void DebugResetPurchases()
+        {
+            if (!DebugPurchasesAllowed)
+                return;
+
+            DebugOwned().Clear();
+            PlayerPrefs.DeleteKey(IapPrefsKeys.DebugOwned);
+            PlayerPrefs.DeleteKey(IapPrefsKeys.HubAttempts);
+            PlayerPrefs.DeleteKey(IapPrefsKeys.HubReportedReceipts);
+            PlayerPrefs.Save();
+
+            var module = _instance;
+            if (module == null)
+                return;
+
+            module._attempts.Clear();
+            module._noResponse.Clear();
+            module._debugInFlight.Clear();
+            module.RefreshOwnedMiniGames(establish: true, force: true);
+        }
+
+        /// <summary>
+        /// Отладочная покупка мини-игры: тот же журнал и те же события, что у настоящей, но
+        /// вместо TryPurchase — диалог игры. Проверки, которым нужен сервис Amazon, пропущены;
+        /// «товар неизвестен / выключен» и «покупка уже идёт» — на месте. Таймера no_response нет.
+        /// </summary>
+        private void BuyProductDebug(string sku, IapAttemptRecord attempt)
+        {
+            EnsureCatalogConfigured();
+
+            if (!_catalog.CanBuy(sku))
+            {
+                Debug.LogError($"[AMZNGoDSDK] Product not registered or disabled: {sku}");
+                _analytics.PurchaseBlocked(sku, "product_not_registered");
+                HubBlocked(attempt, "product_not_registered");
+                return;
+            }
+
+            if (_debugInFlight.Count > 0
+                || (_pendingPurchaseSku != null
+                    && Time.realtimeSinceStartup - _pendingPurchaseStartedRealtime < PendingPurchaseWindowSeconds))
+            {
+                Debug.LogWarning($"[AMZNGoDSDK] Purchase already in progress, rejecting {sku}");
+                _analytics.PurchaseBlocked(sku, "purchase_in_progress");
+                HubBlocked(attempt, "purchase_in_progress");
+                return;
+            }
+
+            var dialog = DebugPurchaseDialog;
+            string clickId = attempt.ClickId;
+
+            HubStarted(attempt, "debug-" + Guid.NewGuid().ToString("N"), startNoResponseTimer: false);
+            _analytics.PurchaseStarted(sku);
+            _debugInFlight.Add(sku);
+
+            bool answered = false;
+            Action<bool> confirm = confirmed =>
+            {
+                if (answered)
+                    return;   // второй вызов игнорируется
+                answered = true;
+                CompleteDebugPurchase(sku, clickId, confirmed);
+            };
+
+            try
+            {
+                dialog(sku, confirm);
+            }
+            catch (Exception e)
+            {
+                Debug.LogError($"[AMZNGoDSDK] DebugPurchaseDialog threw for {sku}: {e}");
+                confirm(false);
+            }
+        }
+
+        private void CompleteDebugPurchase(string sku, string clickId, bool confirmed)
+        {
+            _debugInFlight.Remove(sku);
+
+            // null после DebugResetPurchases посреди диалога: результат уйдёт без click_id.
+            var attempt = _attempts.FindByClickId(clickId);
+
+            if (!confirmed)
+            {
+                _analytics.PurchaseFailed(sku, IapAnalytics.MapAmazonStatus("FAILED"));
+                HubDebugResult(attempt, sku, MiniGamePurchaseOutcome.FailedOrCancelled, "FAILED", null);
+                SafeInvokePurchaseFailed(sku);
+                return;
+            }
+
+            bool alreadyOwned = IsOwnedOrInGrace(sku);
+            string receiptId = null;
+            if (!alreadyOwned)
+            {
+                DebugOwned().Add(sku);
+                SaveDebugOwned();
+                receiptId = "debug-" + Guid.NewGuid().ToString("N");
+            }
+
+            _analytics.PurchaseSuccess(sku, alreadyOwned);
+            HubDebugResult(attempt, sku,
+                alreadyOwned ? MiniGamePurchaseOutcome.AlreadyOwned : MiniGamePurchaseOutcome.SuccessNew,
+                alreadyOwned ? "ALREADY_PURCHASED" : "SUCCESSFUL", receiptId);
+            RefreshOwnedMiniGames(establish: true);
+            SafeInvokePurchaseComplete(sku);
+        }
+
+        private void HubDebugResult(IapAttemptRecord attempt, string sku, MiniGamePurchaseOutcome result,
+            string status, string receiptId)
+        {
+            try { Hub.DebugResult(attempt, sku, result, status, receiptId, DeviceNowMs()); }
+            catch (Exception e) { Debug.LogError($"[AMZNGoDSDK] Debug purchase result report threw: {e}"); }
+        }
 
         #endregion
 

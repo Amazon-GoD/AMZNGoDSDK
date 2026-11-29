@@ -291,6 +291,132 @@ Analytics, поэтому при повторной отправке `placement`
 атрибуции. Значение `unattributed` для такой связи не подходит. Серверная
 атрибуция не реализуется SDK; клиентские `first_open`/`attribution` не меняются.
 
+## Мини-игры за IAP и хаб игр
+
+Креатив кросс-промо может продавать мини-игру, встроенную в эту же сборку, как
+разовую покупку Amazon (Entitlement), вместо перехода в стор. Купленные игры
+игра показывает в своём хабе. SDK продаёт, помнит владение и шлёт воронку на
+бэкенд; экран хаба, загрузку контента и запуск мини-игры делает игра.
+
+Нужны оба модуля: Cross-Promo и In-App Purchase. Без IAP все методы ниже —
+заглушки, а `BuyMiniGame` сразу отвечает `Blocked` / `iap_disabled`.
+
+### Каталог
+
+Каталог мини-игр живёт в сборке: SDK Settings → In-App Purchase →
+`NonConsumableProducts`. У товара мини-игры заполнены `MiniGameId`
+(`^[a-z0-9_]{1,40}$`, уникальный) и, по желанию, `PriceUsd` (базовая цена из
+консоли Amazon; цену она не назначает, идёт в события как `price_usd_sdk`).
+Товар с пустым `MiniGameId` — обычный товар игры.
+
+Креатив продаёт мини-игру, если в его записи в `Videos` есть поле `IapSku` с
+SKU из каталога:
+
+```json
+{ "Title": "Merge Dino 1", "VideoUrl": "…", "RedirectUrl": "…", "IapSku": "mergedinosappwill" }
+```
+
+### Переключатель «старое / новое»
+
+Что делает такой креатив, решает игра, раз в сессию:
+
+```csharp
+sdk.SetIapHubArm(IapHubArm.Iap);    // тап = покупка мини-игры
+sdk.SetIapHubArm(IapHubArm.Store);  // тап = переход по RedirectUrl, как раньше
+```
+
+Пока игра не выбрала (`None`), креативы ведут себя как в `Store`, а события не
+получают новых полей. После выбора все события сессии несут `ab_group`:
+`iap_hub:iap` или `iap_hub:store`.
+
+Что убирается из показа:
+
+- в любом плече — креативы мини-игры, которая покупалась хоть раз (в том числе
+  после возврата денег);
+- в плече `Iap` дополнительно — пока история покупок ни разу не прочитана на
+  этой установке (владение неизвестно), товар выключен (`Enabled: false`) или
+  по нему ждём одобрения родителя (попытка `PENDING` моложе 3 дней).
+
+Баннер берёт тот же набор; после покупки баннеры купленной игры пропадают, а
+остальные показываются как раньше.
+
+### Что SDK делает сам при тапе по креативу мини-игры
+
+1. Создаёт `click_id`, синхронно ставит `cp_click` в очередь
+   (`paid_app_id = "iap:<MiniGameId>"`, `mode: "iap"`), вызывает покупку. Журнал
+   попыток и события `cp_iap_purchase_start` / `cp_iap_purchase_result` ведёт
+   модуль In-App Purchase.
+2. Видео остаётся на экране под диалогом Amazon. Отмена, ошибка, `Pending`,
+   `NoResponse` — видео идёт дальше.
+3. Покупка состоялась — если это rewarded и ролик не доигран, вызывается
+   `onRewarded` (один раз за показ); затем видео закрывается (`onClose` игры);
+   затем слушатели `MiniGamePurchased`.
+4. Креативы купленной игры уходят из набора. Adjust для таких креативов не
+   вызывается, стор не открывается никогда.
+
+### API (`AmznGoDSDKCore`)
+
+```csharp
+IapHubArm IapHubArm { get; }
+string IapHubGroup { get; }
+void SetIapHubArm(IapHubArm arm);
+
+bool IsIapHubCatalogReady { get; }              // каталог не пуст и владение известно
+IReadOnlyList<MiniGameInfo> GetMiniGames();     // в порядке настроек
+bool IsMiniGameOwned(string miniGameId);        // сохранённое право, включая офлайн-грейс
+IReadOnlyList<string> GetOwnedMiniGames();
+bool HasEverPurchasedMiniGame { get; }          // показывать иконку хаба
+
+void BuyMiniGame(string miniGameId, Action<MiniGamePurchaseResult> onResult = null);
+
+void TrackHubOpen(HubOpenSource source, string miniGameId = null, string clickId = null);
+void EnterMiniGame(string miniGameId);
+void ExitMiniGame();
+string CurrentMiniGame { get; }
+
+void AddMiniGamePurchasedListener(Action<MiniGamePurchaseResult> listener);       // + Remove
+void AddMiniGamePurchaseResultListener(Action<MiniGamePurchaseResult> listener);  // + Remove
+void AddMiniGamesOwnedChangedListener(Action listener);                           // + Remove
+```
+
+- `BuyMiniGame` — кнопка UNLOCK в хабе. `onResult` приходит ровно один раз на
+  любой исход. Сразу `Blocked`, без обращения к Amazon: `not_ready` (до
+  `IsIapHubCatalogReady`), `unknown_minigame`, `sales_disabled`, `iap_disabled`.
+- `MiniGamePurchased` — покупка состоялась: `SuccessNew` / `ApprovedLater` (один
+  раз на чек) и `AlreadyOwned` (исход тапа). Если `Placement == "hub"`, хаб уже
+  открыт; иначе игра открывает хаб и вызывает
+  `TrackHubOpen(HubOpenSource.PostPurchase, result.MiniGameId, result.ClickId)`.
+- `MiniGamePurchaseResult` — любой исход из любого источника (для «ждём
+  родителя», ошибок).
+- `MiniGamesOwnedChanged` — набор открытых игр изменился (покупка, сверка,
+  возврат). Обработчик должен быть идемпотентным.
+- `TrackHubOpen` — экран хаба стал видимым (`cp_hub_open`). Открытую сессию
+  мини-игры SDK закрывает сам.
+- `EnterMiniGame` / `ExitMiniGame` — игрок вошёл в мини-игру / вышел
+  (`cp_minigame_enter` / `cp_minigame_exit`, время считается только на переднем
+  плане). Пока игрок внутри, показы, клики и покупки из креативов несут
+  `donor_minigame`. Если приложение убили внутри мини-игры, выход с
+  `reason: "app_killed"` уйдёт на следующем запуске.
+
+Старые колбэки IAP (`SetIAPPurchaseCompleteCallback`, `EntitlementGranted` и
+другие) для SKU мини-игр приходят как раньше; игре их нужно пропускать, а
+мини-игры обрабатывать через слушатели выше.
+
+### Отладочная покупка
+
+Только в редакторе и в development-сборке:
+
+```csharp
+sdk.SetMiniGameDebugPurchaseDialog((sku, answer) => ShowMyPanel(sku, answer)); // answer(true) — купил
+sdk.DebugResetMiniGamePurchases();
+```
+
+Покупку мини-игры подтверждает панель игры вместо диалога Amazon; журнал,
+события и слушатели работают как при настоящей покупке, чек получает id
+`debug-…`. Такие покупки хранятся отдельно и переживают сверку с Amazon.
+Панель на Unity UI не видна под нативным видео — закройте видео
+(`CrossPromoModule.Instance.HideVideoPromo()`) перед показом панели.
+
 ## Ошибки и диагностика
 
 Если package name отсутствует или повторяется, URL неверен, JSON повреждён либо

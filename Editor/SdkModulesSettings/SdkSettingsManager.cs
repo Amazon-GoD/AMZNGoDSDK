@@ -235,7 +235,9 @@ namespace AMZNGoDSDK.Editor
                 {
                     ProductId = runtimeProduct.ProductId,
                     DisplayName = runtimeProduct.DisplayName,
-                    Enabled = runtimeProduct.Enabled
+                    Enabled = runtimeProduct.Enabled,
+                    MiniGameId = runtimeProduct.MiniGameId,
+                    PriceUsd = runtimeProduct.PriceUsd
                 });
             }
 
@@ -356,8 +358,63 @@ namespace AMZNGoDSDK.Editor
                 return false;
             }
 
+            if (!ValidateMiniGameProducts(settings, out message))
+                return false;
+
             // Имена плейсментов баннера: по ним игра зовёт ShowSubBanner(sku, placement).
             return SubscriptionBannerSettingsStore.Validate(settings, out message);
+        }
+
+        private static readonly System.Text.RegularExpressions.Regex MiniGameIdMask =
+            new System.Text.RegularExpressions.Regex("^[a-z0-9_]{1,40}$");
+
+        /// <summary>
+        /// Мини-игры хаба — разовые покупки с непустым MiniGameId (поле есть только у
+        /// NonConsumable). Id — маска ^[a-z0-9_]{1,40}$ и уникальность: по нему игра зовёт
+        /// хаб, он же уходит в события покупки. Пустой MiniGameId — обычный товар.
+        /// </summary>
+        public static bool ValidateMiniGameProducts(InAppPurchaseSettingData settings, out string message)
+        {
+            message = null;
+            if (settings?.NonConsumableProducts == null)
+                return true;
+
+            var seen = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var product in settings.NonConsumableProducts)
+            {
+                if (product == null || string.IsNullOrWhiteSpace(product.MiniGameId))
+                    continue;
+
+                string miniGameId = product.MiniGameId.Trim();
+                string productId = product.ProductId?.Trim();
+
+                if (!MiniGameIdMask.IsMatch(miniGameId))
+                {
+                    message = $"Невозможно сохранить: MiniGameId '{miniGameId}' (товар '{productId}') не подходит под маску " +
+                              "^[a-z0-9_]{1,40}$ — только строчные латинские буквы, цифры и '_', до 40 символов.";
+                    return false;
+                }
+
+                if (string.IsNullOrEmpty(productId))
+                {
+                    message = $"Невозможно сохранить: у мини-игры '{miniGameId}' не задан Product ID (SKU).";
+                    return false;
+                }
+
+                if (!seen.Add(miniGameId))
+                {
+                    message = $"Невозможно сохранить: MiniGameId '{miniGameId}' повторяется. У каждой мини-игры свой id.";
+                    return false;
+                }
+
+                if (float.IsNaN(product.PriceUsd) || float.IsInfinity(product.PriceUsd) || product.PriceUsd < 0f)
+                {
+                    message = $"Невозможно сохранить: у мини-игры '{miniGameId}' неверный Price USD. Укажи базовую цену товара из консоли Amazon или 0.";
+                    return false;
+                }
+            }
+
+            return true;
         }
 
         public static bool SaveSettings(SdkSettingsData settings)
@@ -541,7 +598,10 @@ namespace AMZNGoDSDK.Editor
                 {
                     ProductId = editorProduct.ProductId,
                     DisplayName = editorProduct.DisplayName,
-                    Enabled = editorProduct.Enabled
+                    Enabled = editorProduct.Enabled,
+                    // Пробелы по краям — опечатка ввода: в рантайм id мини-игры уходит чистым.
+                    MiniGameId = string.IsNullOrWhiteSpace(editorProduct.MiniGameId) ? null : editorProduct.MiniGameId.Trim(),
+                    PriceUsd = editorProduct.PriceUsd
                 });
             }
 
