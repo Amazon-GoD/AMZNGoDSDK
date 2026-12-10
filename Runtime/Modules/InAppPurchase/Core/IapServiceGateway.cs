@@ -39,6 +39,10 @@ namespace AMZNGoDSDK.Runtime
         // Режим Appstore SDK (SANDBOX / PRODUCTION): по нему BI отделяет тестовые покупки.
         // Editor-стаб отдаёт "{}" — тогда mode == null при успешном вызове.
         bool TryGetAppstoreSdkMode(out string mode);
+
+        // Запрос лицензии: только после ответа на него Appstore SDK знает свой режим.
+        // Слушатель вешается один раз, сколько бы раз ни вызывали.
+        bool TryVerifyLicense(LicenseResponseDelegate onLicense, out string error);
     }
 
     internal sealed class AmazonIapV2Gateway : IIapServiceGateway
@@ -47,6 +51,7 @@ namespace AMZNGoDSDK.Runtime
         private GetProductDataResponseDelegate _onProductData;
         private PurchaseResponseDelegate _onPurchase;
         private GetPurchaseUpdatesResponseDelegate _onPurchaseUpdates;
+        private LicenseResponseDelegate _onLicense;
 
         public bool TryAcquire(
             GetProductDataResponseDelegate onProductData,
@@ -86,6 +91,8 @@ namespace AMZNGoDSDK.Runtime
                 if (_onProductData != null) _service.RemoveGetProductDataResponseListener(_onProductData);
                 if (_onPurchase != null) _service.RemovePurchaseResponseListener(_onPurchase);
                 if (_onPurchaseUpdates != null) _service.RemoveGetPurchaseUpdatesResponseListener(_onPurchaseUpdates);
+                if (_onLicense != null) _service.RemoveLicenseResponseListener(_onLicense);
+                _onLicense = null;
             }
             catch (Exception)
             {
@@ -133,6 +140,20 @@ namespace AMZNGoDSDK.Runtime
             {
                 return false;
             }
+        }
+
+        public bool TryVerifyLicense(LicenseResponseDelegate onLicense, out string error)
+        {
+            return Call(() =>
+            {
+                if (_onLicense == null)
+                {
+                    _service.AddLicenseResponseListener(onLicense);
+                    _onLicense = onLicense;
+                }
+
+                _service.VerifyLicense();
+            }, out error);
         }
 
         private bool Call(Action action, out string error)

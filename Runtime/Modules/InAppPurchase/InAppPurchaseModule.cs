@@ -49,6 +49,10 @@ namespace AMZNGoDSDK.Runtime
         private readonly IapNoResponseTimer _noResponse = new();
         private IapHubPurchaseTracker _hub;
         private string _appstoreSdkMode = "unknown";
+
+        // Сколько ждём ответа VerifyLicense, прежде чем взять режим как есть.
+        private const float LicenseResponseTimeoutSeconds = 10f;
+        private readonly AppstoreLicenseCheck _licenseCheck = new AppstoreLicenseCheck(LicenseResponseTimeoutSeconds);
         private bool _reconciledOnceLoaded;
         private bool _reconciledOnce;
         private float _lastOpenAttemptsReconcileRealtime = float.NegativeInfinity;
@@ -160,7 +164,10 @@ namespace AMZNGoDSDK.Runtime
                 }
 
                 _serviceReady = true;
+
+                // Запасное значение: до ответа VerifyLicense здесь придёт UNKNOWN.
                 ReadAppstoreSdkMode();
+                StartLicenseCheck();
             }
 
             // Идемпотентно: список запроса каталога наполняется заново при каждом вызове,
@@ -668,11 +675,26 @@ namespace AMZNGoDSDK.Runtime
             // Попытки кончились: по одной неудаче права НЕ трогаем (Unknown — не «прав
             // нет»), но именно здесь честное место грейса (IAP-32): «пытались проверить и
             // не смогли» — если сверки нет дольше порога, доступ снимается один раз.
+            ApplyGrace();
+        }
+
+        /// <summary>
+        /// Грейс: сверки нет дольше порога — доступ по сохранённому праву снимается. Мини-игра
+        /// по подписке при этом закрывается, поэтому набор открытых мини-игр пересчитывается.
+        /// </summary>
+        private void ApplyGrace()
+        {
+            bool any = false;
+
             foreach (var sku in _entitlements.EvaluateGrace(DateTime.UtcNow, TermDaysFor))
             {
+                any = true;
                 _analytics.AccessRevoked(sku, "grace_expired");
                 RaiseRevoked(sku);
             }
+
+            if (any)
+                RefreshOwnedMiniGames(establish: true);
         }
 
         private void OnGetPurchaseUpdatesResponse(GetPurchaseUpdatesResponse response)
@@ -1097,6 +1119,13 @@ namespace AMZNGoDSDK.Runtime
 
         private void Update()
         {
+            if (_licenseCheck.TryTimeout(Time.realtimeSinceStartup))
+            {
+                ReadAppstoreSdkMode();
+                Debug.LogWarning($"[AMZNGoDSDK] VerifyLicense: no response in {LicenseResponseTimeoutSeconds:0} s, " +
+                                 $"AppstoreSDKMode: {_appstoreSdkMode}");
+            }
+
             if (!_noResponse.HasEntries)
                 return;
 
@@ -1169,11 +1198,7 @@ namespace AMZNGoDSDK.Runtime
             // грейс сработал бы по старой отметке до завершения первой сверки — то самое
             // мигание, ради которого вызов убран из Initialize.
             if (_reconcileSession == null)
-                foreach (var sku in _entitlements.EvaluateGrace(DateTime.UtcNow, TermDaysFor))
-                {
-                    _analytics.AccessRevoked(sku, "grace_expired");
-                    RaiseRevoked(sku);
-                }
+                ApplyGrace();
 
             _reconcileRetry.OnForeground();
             _catalogRetry.OnForeground();
@@ -1332,13 +1357,16 @@ namespace AMZNGoDSDK.Runtime
 
         public ProductData GetProduct(string productId) => _catalog.GetProduct(productId);
 
+        /// <summary>Строка цены от Amazon; у подписки с заданным Term SKU — цена term SKU. Null, пока цены нет.</summary>
+        public string GetPriceDisplay(string productId) => _catalog.GetPriceDisplay(productId);
+
         public IEnumerable<ProductData> GetAllProducts() => _catalog.GetAllProducts();
 
         #endregion
 
         #region Mini-game hub
 
-        // Мини-игра хаба — разовая покупка (NonConsumable) с непустым MiniGameId в настройках
+        // Мини-игра хаба — подписка или разовая покупка с непустым MiniGameId в настройках
         // сборки. Каталог есть сразу, без сети и до Initialize: он в сборке.
 
         /// <summary>Мини-игры из настроек сборки, в порядке настроек (включая выключенные).</summary>
@@ -1355,12 +1383,23 @@ namespace AMZNGoDSDK.Runtime
         }
 
         /// <summary>
-        /// Владение мини-игрой: сохранённое 'E' или 'G'. В отличие от <see cref="HasReceipt"/>
-        /// неделя без сверки доступ не снимает — закрывает только снапшот сверки (возврат
-        /// или отмена, подтверждённые Amazon).
+        /// Владение мини-игрой. Разовая покупка: сохранённое 'E' или 'G' — в отличие от
+        /// <see cref="HasReceipt"/> неделя без сверки доступ не снимает, закрывает только
+        /// снапшот сверки (возврат или отмена, подтверждённые Amazon). Подписка: только
+        /// действующее право ('E') — срок истёк без продления или сработал грейс, и игра закрыта.
         /// </summary>
         public bool IsOwnedOrInGrace(string sku) =>
-            _entitlements.HasStoredAccessOrGrace(sku) || IsDebugOwned(sku);
+            IsSubscriptionSku(sku)
+                // Подписка: игра открыта, пока право действует. Офлайн-грейс её закрывает —
+                // иначе планшет без сети держал бы мини-игру сколько угодно без оплаты.
+                ? _entitlements.GetEffectiveAccess(sku) || IsDebugOwned(sku)
+                : _entitlements.HasStoredAccessOrGrace(sku) || IsDebugOwned(sku);
+
+        private bool IsSubscriptionSku(string sku)
+        {
+            EnsureCatalogConfigured();
+            return _catalog.TryResolve(sku, out var product) && product.Kind == IapProductKind.Subscription;
+        }
 
         /// <summary>
         /// На этой установке уже применялась полная сверка с Amazon: известно, чем игрок
@@ -1469,7 +1508,7 @@ namespace AMZNGoDSDK.Runtime
                         EnsureCatalogConfigured();
                         return _catalog.GetMiniGameId(sku);
                     },
-                    ResolvePriceDisplay = sku => _catalog.GetProduct(sku)?.Price,
+                    ResolvePriceDisplay = sku => _catalog.GetPriceDisplay(sku),
                     ResolvePriceUsd = sku => _catalog.TryResolve(sku, out var product) ? product.PriceUsd : 0f,
                     AppstoreSdkMode = () => _appstoreSdkMode,
                     SendStart = SendHubPurchaseStart,
@@ -1503,6 +1542,40 @@ namespace AMZNGoDSDK.Runtime
 #else
             return true;
 #endif
+        }
+
+        /// <summary>
+        /// Appstore SDK узнаёт свой режим (SANDBOX / PRODUCTION) только после ответа на
+        /// VerifyLicense, поэтому режим читается в обработчике ответа. Ничего не блокирует:
+        /// статус лицензии идёт только в лог, покупка до ответа уходит с режимом, известным
+        /// на тот момент.
+        /// </summary>
+        private void StartLicenseCheck()
+        {
+            if (!_licenseCheck.TryBegin(Time.realtimeSinceStartup))
+                return;
+
+            if (_gateway.TryVerifyLicense(OnLicenseResponse, out var error))
+                return;
+
+            _licenseCheck.Fail();
+            ReadAppstoreSdkMode();
+
+            string message = $"[AMZNGoDSDK] VerifyLicense: call failed ({error}), AppstoreSDKMode: {_appstoreSdkMode}";
+
+            // В редакторе плагин Amazon — заглушка, вызов падает всегда.
+            if (Application.isEditor)
+                Debug.Log(message);
+            else
+                Debug.LogWarning(message);
+        }
+
+        private void OnLicenseResponse(LicenseResponse response)
+        {
+            // Ответ после истёкшего ожидания всё равно полезен: режим теперь известен.
+            _licenseCheck.Complete();
+            ReadAppstoreSdkMode();
+            Debug.Log($"[AMZNGoDSDK] VerifyLicense: {response?.Status ?? "null"}, AppstoreSDKMode: {_appstoreSdkMode}");
         }
 
         private void ReadAppstoreSdkMode()

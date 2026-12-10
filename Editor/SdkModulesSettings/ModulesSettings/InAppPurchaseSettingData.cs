@@ -37,6 +37,15 @@ namespace AMZNGoDSDK.Editor
 
         public bool Enabled = true;
 
+        /// <summary>Id мини-игры хаба. Непустой — подписка продаёт доступ к мини-игре. Пусто — обычная подписка.</summary>
+        public string MiniGameId;
+
+        /// <summary>Базовая цена периода в консоли Amazon, USD; 0 = не задано. Только для мини-игр.</summary>
+        public float PriceUsd;
+
+        /// <summary>Term SKU подписки из консоли Amazon: по нему Amazon отдаёт строку цены. Пусто — цена по Product ID.</summary>
+        public string TermSku;
+
         /// <summary>
         /// Плейсменты баннера подписки (ShowSubBanner), первый — по умолчанию. В JSON-конфиг не
         /// попадают: ссылки на спрайты хранит ассет SubscriptionBannerSettings, его пишет и читает

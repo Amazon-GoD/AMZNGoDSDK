@@ -205,7 +205,7 @@ namespace AMZNGoDSDK.Runtime
                 IapMiniGameProduct p = products[i];
                 string price = null;
 
-                try { price = iap.GetProduct(p.Sku)?.Price; }
+                try { price = iap.GetPriceDisplay(p.Sku); }
                 catch (Exception e) { Debug.LogWarning($"[IapHub] price of '{p.Sku}' is unavailable: {e.Message}"); }
 
                 result.Add(new MiniGameInfo(
@@ -276,16 +276,21 @@ namespace AMZNGoDSDK.Runtime
             && product.Enabled;
 
         /// <summary>
-        /// The creative must not be shown. In any arm: its mini-game was bought at least once,
-        /// a refunded purchase included. In the Iap arm also while it cannot be sold: ownership
-        /// is not known yet, the product is off sale, or a parent has been asked.
+        /// The creative must not be shown. In any arm: its mini-game is owned now, or — for a
+        /// one-time purchase — was bought at least once, a refunded purchase included. A
+        /// mini-game sold by subscription is offered again once the subscription has lapsed.
+        /// In the Iap arm also while it cannot be sold: ownership is not known yet, the
+        /// product is off sale, or a parent has been asked.
         /// </summary>
         public bool IsBlockedCreative(PromoConfiguration config)
         {
             if (config == null || !TryFindBySku(config.IapSku, out var product))
                 return false;
 
-            if (_iap.HasEverPurchased(product.Sku) || _iap.IsOwnedOrInGrace(product.Sku))
+            if (_iap.IsOwnedOrInGrace(product.Sku))
+                return true;
+
+            if (!product.IsSubscription && _iap.HasEverPurchased(product.Sku))
                 return true;
 
             if (s_arm != IapHubArm.Iap)

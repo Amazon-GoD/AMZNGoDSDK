@@ -215,7 +215,10 @@ namespace AMZNGoDSDK.Editor
                     // Нулевой TermDays заставит один раз проставить настоящий срок (IAP-15).
                     TermDays = runtimeProduct.TermDays,
                     TestTermMinutes = runtimeProduct.TestTermMinutes,
-                    Enabled = runtimeProduct.Enabled
+                    Enabled = runtimeProduct.Enabled,
+                    MiniGameId = runtimeProduct.MiniGameId,
+                    PriceUsd = runtimeProduct.PriceUsd,
+                    TermSku = runtimeProduct.TermSku
                 });
             }
 
@@ -369,49 +372,67 @@ namespace AMZNGoDSDK.Editor
             new System.Text.RegularExpressions.Regex("^[a-z0-9_]{1,40}$");
 
         /// <summary>
-        /// Мини-игры хаба — разовые покупки с непустым MiniGameId (поле есть только у
-        /// NonConsumable). Id — маска ^[a-z0-9_]{1,40}$ и уникальность: по нему игра зовёт
+        /// Мини-игры хаба — подписки и разовые покупки с непустым MiniGameId. Id — маска
+        /// ^[a-z0-9_]{1,40}$ и уникальность среди товаров обоих типов: по нему игра зовёт
         /// хаб, он же уходит в события покупки. Пустой MiniGameId — обычный товар.
         /// </summary>
         public static bool ValidateMiniGameProducts(InAppPurchaseSettingData settings, out string message)
         {
             message = null;
-            if (settings?.NonConsumableProducts == null)
+            if (settings == null)
                 return true;
 
             var seen = new HashSet<string>(StringComparer.Ordinal);
-            foreach (var product in settings.NonConsumableProducts)
+
+            if (settings.SubscriptionProducts != null)
+                foreach (var product in settings.SubscriptionProducts)
+                    if (product != null && !ValidateMiniGameProduct(
+                            product.MiniGameId, product.ProductId, product.PriceUsd, seen, out message))
+                        return false;
+
+            if (settings.NonConsumableProducts != null)
+                foreach (var product in settings.NonConsumableProducts)
+                    if (product != null && !ValidateMiniGameProduct(
+                            product.MiniGameId, product.ProductId, product.PriceUsd, seen, out message))
+                        return false;
+
+            return true;
+        }
+
+        private static bool ValidateMiniGameProduct(string rawMiniGameId, string rawProductId, float priceUsd,
+            HashSet<string> seen, out string message)
+        {
+            message = null;
+
+            if (string.IsNullOrWhiteSpace(rawMiniGameId))
+                return true;
+
+            string miniGameId = rawMiniGameId.Trim();
+            string productId = rawProductId?.Trim();
+
+            if (!MiniGameIdMask.IsMatch(miniGameId))
             {
-                if (product == null || string.IsNullOrWhiteSpace(product.MiniGameId))
-                    continue;
-
-                string miniGameId = product.MiniGameId.Trim();
-                string productId = product.ProductId?.Trim();
-
-                if (!MiniGameIdMask.IsMatch(miniGameId))
-                {
-                    message = $"Невозможно сохранить: MiniGameId '{miniGameId}' (товар '{productId}') не подходит под маску " +
+                message = $"Невозможно сохранить: MiniGameId '{miniGameId}' (товар '{productId}') не подходит под маску " +
                               "^[a-z0-9_]{1,40}$ — только строчные латинские буквы, цифры и '_', до 40 символов.";
-                    return false;
-                }
+                return false;
+            }
 
-                if (string.IsNullOrEmpty(productId))
-                {
-                    message = $"Невозможно сохранить: у мини-игры '{miniGameId}' не задан Product ID (SKU).";
-                    return false;
-                }
+            if (string.IsNullOrEmpty(productId))
+            {
+                message = $"Невозможно сохранить: у мини-игры '{miniGameId}' не задан Product ID (SKU).";
+                return false;
+            }
 
-                if (!seen.Add(miniGameId))
-                {
-                    message = $"Невозможно сохранить: MiniGameId '{miniGameId}' повторяется. У каждой мини-игры свой id.";
-                    return false;
-                }
+            if (!seen.Add(miniGameId))
+            {
+                message = $"Невозможно сохранить: MiniGameId '{miniGameId}' повторяется. У каждой мини-игры свой id.";
+                return false;
+            }
 
-                if (float.IsNaN(product.PriceUsd) || float.IsInfinity(product.PriceUsd) || product.PriceUsd < 0f)
-                {
-                    message = $"Невозможно сохранить: у мини-игры '{miniGameId}' неверный Price USD. Укажи базовую цену товара из консоли Amazon или 0.";
-                    return false;
-                }
+            if (float.IsNaN(priceUsd) || float.IsInfinity(priceUsd) || priceUsd < 0f)
+            {
+                message = $"Невозможно сохранить: у мини-игры '{miniGameId}' неверный Price USD. Укажи базовую цену товара из консоли Amazon или 0.";
+                return false;
             }
 
             return true;
@@ -578,7 +599,10 @@ namespace AMZNGoDSDK.Editor
                     DisplayName = editorProduct.DisplayName,
                     TermDays = editorProduct.TermDays,
                     TestTermMinutes = editorProduct.TestTermMinutes,
-                    Enabled = editorProduct.Enabled
+                    Enabled = editorProduct.Enabled,
+                    MiniGameId = string.IsNullOrWhiteSpace(editorProduct.MiniGameId) ? null : editorProduct.MiniGameId.Trim(),
+                    PriceUsd = string.IsNullOrWhiteSpace(editorProduct.MiniGameId) ? 0f : Mathf.Max(0f, editorProduct.PriceUsd),
+                    TermSku = string.IsNullOrWhiteSpace(editorProduct.TermSku) ? null : editorProduct.TermSku.Trim()
                 });
             }
 

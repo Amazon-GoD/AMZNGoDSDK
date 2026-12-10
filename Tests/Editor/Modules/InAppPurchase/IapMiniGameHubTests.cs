@@ -187,6 +187,160 @@ namespace AMZNGoDSDK.Runtime.Tests
             Assert.IsFalse(catalog.CanBuy("mg_fight_hole_sku"));
         }
 
+        // --- the price string of a subscription comes from its term SKU ---
+
+        private static IapProductCatalog CatalogWithTerm(string termSku, bool enabled = true)
+        {
+            var settings = new InAppPurchaseSettingData();
+            settings.SubscriptionProducts.Add(new SubscriptionProduct
+            {
+                ProductId = "dino_sub", TermDays = 7, MiniGameId = "mg_dino_merge", TermSku = termSku, Enabled = enabled,
+            });
+            settings.SubscriptionProducts.Add(new SubscriptionProduct { ProductId = "vip_weekly", TermDays = 7 });
+
+            var catalog = new IapProductCatalog();
+            catalog.Configure(settings);
+            return catalog;
+        }
+
+        private static void StorePrice(IapProductCatalog catalog, string sku, string price) =>
+            catalog.StoreProductData(new Dictionary<string, ProductData>
+            {
+                { sku, new ProductData { Sku = sku, Price = price } },
+            });
+
+        [Test]
+        public void Price_OfASubscription_IsThePriceOfItsTermSku()
+        {
+            var catalog = CatalogWithTerm(" dino_sub.weekly ");
+
+            CollectionAssert.Contains(catalog.CatalogRequestSkus, "dino_sub.weekly", "the term SKU is asked for too");
+            Assert.IsNull(catalog.GetPriceDisplay("dino_sub"), "no price until the store answers");
+
+            StorePrice(catalog, "dino_sub.weekly", "$2.99");
+
+            Assert.AreEqual("$2.99", catalog.GetPriceDisplay("dino_sub"));
+        }
+
+        [Test]
+        public void Price_WithoutATermSkuOrItsPrice_IsThePriceOfTheProduct()
+        {
+            var noTerm = CatalogWithTerm(null);
+            StorePrice(noTerm, "dino_sub", "$1.99");
+            Assert.AreEqual("$1.99", noTerm.GetPriceDisplay("dino_sub"));
+            Assert.AreEqual(2, noTerm.CatalogRequestSkus.Count);
+
+            var termSilent = CatalogWithTerm("dino_sub.weekly");
+            StorePrice(termSilent, "dino_sub", "$1.99");
+            Assert.AreEqual("$1.99", termSilent.GetPriceDisplay("dino_sub"));
+        }
+
+        [Test]
+        public void TermSku_ThatRepeatsAnotherProduct_IsIgnored()
+        {
+            var catalog = CatalogWithTerm("vip_weekly");
+            StorePrice(catalog, "vip_weekly", "$9.99");
+
+            Assert.IsNull(catalog.GetPriceDisplay("dino_sub"), "another product's price is not this one's");
+            Assert.AreEqual("$9.99", catalog.GetPriceDisplay("vip_weekly"));
+        }
+
+        [Test]
+        public void TermSku_OfADisabledSubscription_IsNotRequested()
+        {
+            var catalog = CatalogWithTerm("dino_sub.weekly", enabled: false);
+
+            CollectionAssert.DoesNotContain(catalog.CatalogRequestSkus, "dino_sub.weekly");
+        }
+
+        [Test]
+        public void Receipt_WithTheConfiguredTermSku_ResolvesToTheSubscription()
+        {
+            var catalog = CatalogWithTerm("weekly_dino_term");
+            var receipt = new PurchaseReceipt { Sku = "weekly_dino_term", ProductType = "SUBSCRIPTION" };
+
+            Assert.IsTrue(catalog.TryResolveReceipt(receipt, out var product));
+            Assert.AreEqual("dino_sub", product.ProductId);
+        }
+
+        [Test]
+        public void Catalog_SubscriptionWithMiniGameId_IsAMiniGameSoldBySubscription()
+        {
+            var settings = new InAppPurchaseSettingData();
+            settings.SubscriptionProducts.Add(new SubscriptionProduct
+            {
+                ProductId = "dino_weekly", DisplayName = "Dino Merge", TermDays = 7,
+                MiniGameId = " mg_dino_merge ", PriceUsd = 0.99f,
+            });
+            settings.SubscriptionProducts.Add(new SubscriptionProduct { ProductId = "vip_weekly", TermDays = 7 });
+            settings.NonConsumableProducts.Add(MiniGame("robots_forever", "mg_robot_merge", "Robots", 1.99f));
+
+            var catalog = new IapProductCatalog();
+            catalog.Configure(settings);
+
+            var games = catalog.MiniGameProducts;
+            Assert.AreEqual(2, games.Count);
+
+            Assert.AreEqual("mg_dino_merge", games[0].MiniGameId);
+            Assert.AreEqual("dino_weekly", games[0].Sku);
+            Assert.AreEqual("Dino Merge", games[0].DisplayName);
+            Assert.AreEqual(0.99f, games[0].PriceUsd, 0.0001f);
+            Assert.IsTrue(games[0].IsSubscription);
+
+            Assert.AreEqual("mg_robot_merge", games[1].MiniGameId);
+            Assert.IsFalse(games[1].IsSubscription);
+
+            Assert.IsTrue(catalog.IsMiniGameSku("dino_weekly"));
+            Assert.IsFalse(catalog.IsMiniGameSku("vip_weekly"), "a subscription without the id stays an ordinary one");
+            Assert.AreEqual("mg_dino_merge", catalog.GetMiniGameId("dino_weekly"));
+
+            Assert.IsTrue(catalog.TryResolve("dino_weekly", out var product));
+            Assert.AreEqual(IapProductKind.Subscription, product.Kind);
+            Assert.AreEqual(7, product.TermDays);
+            Assert.IsTrue(catalog.LongLivedSkus.Contains("dino_weekly"));
+            Assert.IsTrue(catalog.CanBuy("dino_weekly"));
+        }
+
+        [Test]
+        public void Catalog_SameMiniGameIdOnASubscriptionAndAPurchase_SecondIsNotAMiniGame()
+        {
+            var settings = new InAppPurchaseSettingData();
+            settings.SubscriptionProducts.Add(new SubscriptionProduct
+            {
+                ProductId = "dino_weekly", TermDays = 7, MiniGameId = "mg_dino_merge",
+            });
+            settings.NonConsumableProducts.Add(MiniGame("dino_forever", "mg_dino_merge"));
+
+            var catalog = new IapProductCatalog();
+            UnityEngine.TestTools.LogAssert.Expect(LogType.Warning,
+                new System.Text.RegularExpressions.Regex("Duplicate MiniGameId"));
+            catalog.Configure(settings);
+
+            Assert.AreEqual(1, catalog.MiniGameProducts.Count);
+            Assert.AreEqual("dino_weekly", catalog.MiniGameProducts[0].Sku);
+            Assert.IsFalse(catalog.IsMiniGameSku("dino_forever"));
+        }
+
+        [Test]
+        public void Settings_SubscriptionMiniGameFields_SurviveJsonRoundTrip()
+        {
+            var settings = new InAppPurchaseSettingData();
+            settings.SubscriptionProducts.Add(new SubscriptionProduct
+            {
+                ProductId = "dino_weekly", TermDays = 7, MiniGameId = "mg_dino_merge", PriceUsd = 0.99f,
+            });
+
+            var loaded = JsonUtility.FromJson<InAppPurchaseSettingData>(JsonUtility.ToJson(settings));
+
+            Assert.AreEqual("mg_dino_merge", loaded.SubscriptionProducts[0].MiniGameId);
+            Assert.AreEqual(0.99f, loaded.SubscriptionProducts[0].PriceUsd, 0.0001f);
+
+            // A config saved before the fields existed reads as an ordinary subscription.
+            var old = JsonUtility.FromJson<InAppPurchaseSettingData>(
+                "{\"SubscriptionProducts\":[{\"ProductId\":\"vip\",\"TermDays\":7,\"Enabled\":true}]}");
+            Assert.IsTrue(string.IsNullOrEmpty(old.SubscriptionProducts[0].MiniGameId));
+        }
+
         [Test]
         public void Catalog_Reconfigure_RebuildsMiniGameList()
         {
@@ -297,6 +451,25 @@ namespace AMZNGoDSDK.Runtime.Tests
         private static IapReconcileResult EmptySnapshot()
         {
             return new IapReconcileResult(new HashSet<string>(), new HashSet<string>(), new List<PurchaseReceipt>());
+        }
+
+        [Test]
+        public void SubscriptionMiniGame_GraceTakesTheAccessAway()
+        {
+            // What a subscription mini-game's ownership reads: the effective access only.
+            var store = new IapEntitlementStore();
+            store.Load();
+            store.ApplyLivePurchaseGrant(Sku, "receipt-1");
+            Assert.IsTrue(store.GetEffectiveAccess(Sku));
+
+            // Within the base grace plus one paid term nothing is taken.
+            Assert.IsEmpty(store.EvaluateGrace(DateTime.UtcNow.AddDays(13), sku => 7));
+            Assert.IsTrue(store.GetEffectiveAccess(Sku));
+
+            // Past it the access is gone, although a one-time purchase would still be owned.
+            CollectionAssert.AreEqual(new[] { Sku }, store.EvaluateGrace(DateTime.UtcNow.AddDays(15), sku => 7));
+            Assert.IsFalse(store.GetEffectiveAccess(Sku));
+            Assert.IsTrue(store.HasStoredAccessOrGrace(Sku));
         }
 
         [Test]

@@ -20,8 +20,9 @@ namespace AMZNGoDSDK.Runtime
         public int TermDays;          // только для подписок; 0 = не задан (IAP-15)
         public int TestTermMinutes;   // ТЕСТ: > 0 заменяет TermDays в расчёте периодов
         public string DisplayName;
-        public string MiniGameId;     // только NonConsumable; null = обычный товар, не мини-игра хаба
+        public string MiniGameId;     // NonConsumable или Subscription; null = обычный товар, не мини-игра хаба
         public float PriceUsd;        // базовая цена из настроек (мини-игры); 0 = не задано
+        public string TermSku;        // только для подписок: SKU, по которому Amazon отдаёт цену; null = не задан
 
         public bool IsMiniGame => !string.IsNullOrEmpty(MiniGameId);
 
@@ -48,11 +49,12 @@ namespace AMZNGoDSDK.Runtime
         private readonly Dictionary<string, ProductData> _productDataCache = new();
         private readonly List<IapMiniGameProduct> _miniGames = new();
         private readonly HashSet<string> _miniGameIds = new();
+        private readonly Dictionary<string, IapConfiguredProduct> _byTermSku = new();
 
         /// <summary>Configure уже вызывался с настройками: каталог мини-игр можно читать.</summary>
         public bool IsConfigured { get; private set; }
 
-        /// <summary>Мини-игры хаба — NonConsumable с непустым MiniGameId, в порядке настроек.
+        /// <summary>Мини-игры хаба — подписки и разовые покупки с непустым MiniGameId, в порядке настроек.
         /// Каталог из сборки: доступен без сети и до ответа стора.</summary>
         public IReadOnlyList<IapMiniGameProduct> MiniGameProducts => _miniGames;
 
@@ -68,6 +70,7 @@ namespace AMZNGoDSDK.Runtime
             _longLivedSkus.Clear();
             _miniGames.Clear();
             _miniGameIds.Clear();
+            _byTermSku.Clear();
             IsConfigured = false;
 
             if (settings == null)
@@ -78,7 +81,8 @@ namespace AMZNGoDSDK.Runtime
             if (settings.SubscriptionProducts != null)
                 foreach (var p in settings.SubscriptionProducts)
                     if (p != null)
-                        Register(p.ProductId, IapProductKind.Subscription, p.Enabled, p.TermDays, p.TestTermMinutes);
+                        Register(p.ProductId, IapProductKind.Subscription, p.Enabled, p.TermDays, p.TestTermMinutes,
+                            p.DisplayName, p.MiniGameId, p.PriceUsd, p.TermSku);
 
             if (settings.ConsumableProducts != null)
                 foreach (var p in settings.ConsumableProducts)
@@ -93,13 +97,17 @@ namespace AMZNGoDSDK.Runtime
         }
 
         private void Register(string sku, IapProductKind kind, bool enabled, int termDays, int testTermMinutes,
-            string displayName = null, string miniGameId = null, float priceUsd = 0f)
+            string displayName = null, string miniGameId = null, float priceUsd = 0f, string termSku = null)
         {
             if (string.IsNullOrWhiteSpace(sku))
                 return;
 
             sku = sku.Trim();
             miniGameId = string.IsNullOrWhiteSpace(miniGameId) ? null : miniGameId.Trim();
+            termSku = string.IsNullOrWhiteSpace(termSku) ? null : termSku.Trim();
+
+            if (termSku == sku)
+                termSku = null;
 
             if (_bySku.ContainsKey(sku))
             {
@@ -115,7 +123,7 @@ namespace AMZNGoDSDK.Runtime
                                  $"{termDays} d. Must be 0 in a production config (SDK Settings → Term minutes (TEST)).");
 
             // Повтор MiniGameId режет валидация окна настроек; здесь страховка: второй товар
-            // с тем же id остаётся обычной разовой покупкой, в хаб не попадает.
+            // с тем же id остаётся обычным товаром своего типа, в хаб не попадает.
             if (miniGameId != null && !_miniGameIds.Add(miniGameId))
             {
                 Debug.LogWarning($"[AMZNGoDSDK] Duplicate MiniGameId in settings: {miniGameId} (product {sku})");
@@ -125,7 +133,16 @@ namespace AMZNGoDSDK.Runtime
             if (float.IsNaN(priceUsd) || float.IsInfinity(priceUsd) || priceUsd < 0f)
                 priceUsd = 0f;
 
-            _bySku[sku] = new IapConfiguredProduct
+            // Term SKU, совпавший с чужим товаром или чужим term SKU, ничей: цену по нему
+            // не угадываем. Проверка порядка не знает, поэтому чужой ProductId, объявленный
+            // ниже, отсекается ещё и при чтении цены (GetPriceDisplay).
+            if (termSku != null && (_bySku.ContainsKey(termSku) || _byTermSku.ContainsKey(termSku)))
+            {
+                Debug.LogWarning($"[AMZNGoDSDK] Term SKU '{termSku}' of '{sku}' repeats another product; ignored.");
+                termSku = null;
+            }
+
+            var configured = new IapConfiguredProduct
             {
                 ProductId = sku,
                 Kind = kind,
@@ -135,17 +152,30 @@ namespace AMZNGoDSDK.Runtime
                 DisplayName = displayName,
                 MiniGameId = miniGameId,
                 PriceUsd = miniGameId != null ? priceUsd : 0f,
+                TermSku = termSku,
             };
 
+            _bySku[sku] = configured;
+
+            if (termSku != null)
+                _byTermSku[termSku] = configured;
+
             if (miniGameId != null)
-                _miniGames.Add(new IapMiniGameProduct(miniGameId, sku, displayName, enabled, priceUsd));
+                _miniGames.Add(new IapMiniGameProduct(miniGameId, sku, displayName, enabled, priceUsd,
+                    kind == IapProductKind.Subscription));
 
             if (kind != IapProductKind.Consumable)
                 _longLivedSkus.Add(sku);
 
             // Цены нужны только тому, что продаётся; выключенный товар не запрашиваем.
             if (enabled)
-                _catalogRequestSkus.Add(sku);
+            {
+                if (!_catalogRequestSkus.Contains(sku))
+                    _catalogRequestSkus.Add(sku);
+
+                if (termSku != null && !_catalogRequestSkus.Contains(termSku))
+                    _catalogRequestSkus.Add(termSku);
+            }
         }
 
         public bool TryResolve(string sku, out IapConfiguredProduct product)
@@ -175,6 +205,10 @@ namespace AMZNGoDSDK.Runtime
             if (TryResolve(receipt.TermSku, out product))
                 return true;
 
+            // Term SKU, заведённый в настройках рядом с родительским.
+            if (TryResolveTerm(receipt.Sku, out product) || TryResolveTerm(receipt.TermSku, out product))
+                return true;
+
             if (receipt.ProductType == "SUBSCRIPTION" && !string.IsNullOrEmpty(receipt.Sku))
             {
                 IapConfiguredProduct match = null;
@@ -201,7 +235,7 @@ namespace AMZNGoDSDK.Runtime
             return false;
         }
 
-        /// <summary>SKU — мини-игра хаба (NonConsumable с MiniGameId), независимо от Enabled.</summary>
+        /// <summary>SKU — мини-игра хаба (товар с MiniGameId), независимо от Enabled.</summary>
         public bool IsMiniGameSku(string sku) => TryResolve(sku, out var product) && product.IsMiniGame;
 
         /// <summary>MiniGameId по SKU или null, если SKU — не мини-игра.</summary>
@@ -223,6 +257,32 @@ namespace AMZNGoDSDK.Runtime
                 return null;
             _productDataCache.TryGetValue(sku, out var data);
             return data;
+        }
+
+        private bool TryResolveTerm(string termSku, out IapConfiguredProduct product)
+        {
+            product = null;
+            return !string.IsNullOrEmpty(termSku)
+                   && _byTermSku.TryGetValue(termSku, out product)
+                   && !_bySku.ContainsKey(termSku);
+        }
+
+        /// <summary>
+        /// Строка цены, как её прислал Amazon. У подписки Amazon отдаёт цену по term SKU, а
+        /// товар в настройках и в событиях — родительский, поэтому сначала смотрим term SKU
+        /// и только потом сам товар. Null, пока стор цену не прислал.
+        /// </summary>
+        public string GetPriceDisplay(string sku)
+        {
+            if (TryResolve(sku, out var product) && product.TermSku != null && !_bySku.ContainsKey(product.TermSku))
+            {
+                string termPrice = GetProduct(product.TermSku)?.Price;
+
+                if (!string.IsNullOrEmpty(termPrice))
+                    return termPrice;
+            }
+
+            return GetProduct(sku)?.Price;
         }
 
         public IEnumerable<ProductData> GetAllProducts() => _productDataCache.Values;

@@ -64,6 +64,22 @@ namespace AMZNGoDSDK.Runtime
         public int DurationDays = 30;
 
         public bool Enabled = true;
+
+        /// <summary>
+        /// Id мини-игры хаба (^[a-z0-9_]{1,40}$, уникальный среди всех товаров). Непустой —
+        /// подписка продаёт доступ к мини-игре: игра открыта, пока подписка оплачена, и
+        /// закрывается, когда срок истёк без продления. Пусто — обычная подписка игры.
+        /// </summary>
+        public string MiniGameId;
+
+        /// <summary>Базовая цена периода в консоли Amazon, USD; 0 = не задано. Только для мини-игр.</summary>
+        public float PriceUsd;
+
+        /// <summary>
+        /// Term SKU подписки из консоли Amazon. Нужен только для цены: Amazon отдаёт строку
+        /// цены по term SKU, а ProductId здесь родительский. Пусто — цена берётся по ProductId.
+        /// </summary>
+        public string TermSku;
     }
 
     [Serializable]

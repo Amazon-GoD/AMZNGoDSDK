@@ -890,6 +890,20 @@ namespace AMZNGoDSDK.Editor
                                     MessageType.Warning);
                             }
 
+                            // Мини-игра хаба по подписке: игра открыта, пока подписка оплачена.
+                            product.MiniGameId = EditorGUILayout.TextField(
+                                new GUIContent("Mini-Game ID", "Id мини-игры хаба: строчные латинские буквы, цифры и '_', до 40 символов, уникальный. Непустой — подписка продаёт доступ к мини-игре. Пусто — обычная подписка."),
+                                product.MiniGameId);
+
+                            if (!string.IsNullOrWhiteSpace(product.MiniGameId))
+                                product.PriceUsd = Mathf.Max(0f, EditorGUILayout.FloatField(
+                                    new GUIContent("Price USD", "Базовая цена периода в консоли Amazon; 0 = не задано. Цену не назначает: хаб показывает её, пока стор не прислал свою, и она уходит в события покупки."),
+                                    product.PriceUsd));
+
+                            product.TermSku = EditorGUILayout.TextField(
+                                new GUIContent("Term SKU", "Term SKU подписки из консоли Amazon. По нему Amazon отдаёт строку цены (хаб, события покупки). Пусто — цена берётся по Product ID."),
+                                product.TermSku);
+
                             DrawSubscriptionBanner(product, i);
                         }
 

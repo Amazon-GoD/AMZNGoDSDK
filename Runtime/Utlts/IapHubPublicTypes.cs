@@ -166,7 +166,10 @@ namespace AMZNGoDSDK.Runtime
         public IapPurchaseContext Context;
     }
 
-    /// <summary>A mini-game product from the build settings (NonConsumableProducts with a MiniGameId).</summary>
+    /// <summary>
+    /// A mini-game product from the build settings: a subscription or a one-time purchase
+    /// with a MiniGameId.
+    /// </summary>
     public readonly struct IapMiniGameProduct
     {
         public readonly string MiniGameId;
@@ -175,13 +178,21 @@ namespace AMZNGoDSDK.Runtime
         public readonly bool Enabled;
         public readonly float PriceUsd;
 
-        public IapMiniGameProduct(string miniGameId, string sku, string displayName, bool enabled, float priceUsd)
+        /// <summary>
+        /// Sold as a subscription: the game is open while the subscription is paid for and is
+        /// taken back when a term ends without renewal, after which it can be sold again.
+        /// </summary>
+        public readonly bool IsSubscription;
+
+        public IapMiniGameProduct(string miniGameId, string sku, string displayName, bool enabled, float priceUsd,
+            bool isSubscription = false)
         {
             MiniGameId = miniGameId;
             Sku = sku;
             DisplayName = displayName;
             Enabled = enabled;
             PriceUsd = priceUsd;
+            IsSubscription = isSubscription;
         }
     }
 
