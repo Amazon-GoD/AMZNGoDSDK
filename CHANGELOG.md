@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.0.15] - 2026-12-16
+
 Games need no code changes. The backend has to store the two new fields before
 they are of any use; a backend that does not know them ignores them.
 

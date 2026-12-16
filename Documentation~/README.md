@@ -37,11 +37,17 @@ Add the package to `Packages/manifest.json` (or through
 ```
 
 - `#Releases` — always the latest release.
-- `#vX.Y.Z` (currently `#v1.0.14`) — pin an exact release version.
+- `#vX.Y.Z` (currently `#v1.0.15`) — pin an exact release version.
 
-Version 1.0.14 adds the `10s_cross` field of the creative JSON (cross-promo
+Version 1.0.15 tells installs without a Fire ID apart in analytics: their
+events carry `install_id` and, on an Amazon Kids child profile,
+`child_profile` (see
+[Analytics persistence and identity](#analytics-persistence-and-identity)).
+Games need no changes; the backend ignores the two fields until it is taught
+to store them.
+Version 1.0.14 added the `10s_cross` field of the creative JSON (cross-promo
 video close button at the 10th second), the **Banner Sources** checkboxes in
-SDK Settings and removes the 32-bit native library from the Amazon IAP module,
+SDK Settings and removed the 32-bit native library from the Amazon IAP module,
 which now builds for ARM64.
 Version 1.0.13 added a per-provider banner switch (`SetBannerProviderEnabled`).
 Version 1.0.12 fixed hiding of the cross-promo banner when the AppLovin MAX
@@ -539,7 +545,7 @@ Fire OS reports its advertising ID as all zeros. Events built in such a session
 carry two more fields, right before `sdk_version`:
 
 ```json
-{"event_name":"cp_click","event_id":"9a8b7c6d5e4f40312a1b0c9d8e7f6a5b","paid_app_id":"com.example.paid","donor_app_id":"com.example.donor","device_id_hash":"unattributed","placement":"banner","child_profile":true,"install_id":"5e0c2a4f9b7d4c1e8a3f6b2d9c0e1f47","sdk_version":"1.0.14","app_version":"2.7.9","ts":1791480000000}
+{"event_name":"cp_click","event_id":"9a8b7c6d5e4f40312a1b0c9d8e7f6a5b","paid_app_id":"com.example.paid","donor_app_id":"com.example.donor","device_id_hash":"unattributed","placement":"banner","child_profile":true,"install_id":"5e0c2a4f9b7d4c1e8a3f6b2d9c0e1f47","sdk_version":"1.0.15","app_version":"2.7.9","ts":1791480000000}
 ```
 
 - `child_profile` is `true` only when the system read of the advertising ID
