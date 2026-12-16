@@ -30,10 +30,21 @@ namespace AMZNGoDSDK.Runtime.Tests
             public double revenue;
             public string revenue_precision;
             public int n;
+            public bool child_profile;
+            public string install_id;
             public string sdk_version;
             public string app_version;
             public long ts;
         }
+
+        private const string InstallId = "5e0c2a4f9b7d4c1e8a3f6b2d9c0e1f47";
+
+        // The identity context is a static field of the module, so it is reset around every test.
+        [SetUp]
+        public void SetUp() => AnalyticsModule.SetIdentityContext(false, null);
+
+        [TearDown]
+        public void TearDown() => AnalyticsModule.SetIdentityContext(false, null);
 
         [Serializable]
         private class FirstOpenPayload
@@ -381,6 +392,94 @@ namespace AMZNGoDSDK.Runtime.Tests
                     claim + GameProfile.BuildJsonFields(profile));
                 Assert.AreEqual(expected, json);
             }
+        }
+
+        // ---------- child_profile / install_id ----------
+
+        private static string FirstOpenJson() => AnalyticsModule.BuildFirstOpenJson(
+            "free_first_open", "com.example.game", "free", "unattributed", 1791480000000L, "evt1", "\"is_debug\":false,");
+
+        private static string CrossPromoJson() => AnalyticsModule.BuildCrossPromoEventJson(
+            "cp_click", "paid.app", "donor.app", "unattributed", 1791480000000L, "evt2", "banner");
+
+        private static string MediationJson() => AnalyticsModule.BuildMediationEventJson(
+            "mediation_impression", "AppLovin", "unit-1", "banner", 0.0123, "exact",
+            "com.example.game", "unattributed", 1791480000000L, "evt3");
+
+        private static string VersionTail =>
+            "\"sdk_version\":\"" + SdkPackageVersion.Value + "\",\"app_version\":\"" + Application.version + "\"," +
+            "\"ts\":1791480000000}";
+
+        // A device with a Fire ID never has the context set: no builder may add the fields on its own.
+        [Test]
+        public void IdentityContext_NotSet_NoBuilderAddsTheFields()
+        {
+            foreach (string json in new[] { FirstOpenJson(), CrossPromoJson(), MediationJson() })
+            {
+                Assert.That(json, Does.Not.Contain("child_profile"), json);
+                Assert.That(json, Does.Not.Contain("install_id"), json);
+                Assert.That(json, Does.EndWith(VersionTail), json);
+            }
+        }
+
+        [Test]
+        public void IdentityContext_ChildProfile_AddsBothFieldsRightBeforeSdkVersion()
+        {
+            AnalyticsModule.SetIdentityContext(true, InstallId);
+
+            string tail = "\"child_profile\":true,\"install_id\":\"" + InstallId + "\"," + VersionTail;
+            Assert.That(FirstOpenJson(), Does.EndWith("\"is_debug\":false," + tail));
+            Assert.That(CrossPromoJson(), Does.EndWith("\"placement\":\"banner\"," + tail));
+            Assert.That(MediationJson(), Does.EndWith("\"revenue_precision\":\"exact\"," + tail));
+
+            foreach (string json in new[] { FirstOpenJson(), CrossPromoJson(), MediationJson() })
+            {
+                var p = Parse(json);
+                Assert.IsTrue(p.child_profile, json);
+                Assert.AreEqual(InstallId, p.install_id, json);
+                Assert.AreEqual("unattributed", p.device_id_hash, json);
+                Assert.AreEqual(1791480000000L, p.ts, json);
+            }
+        }
+
+        // No Fire ID for another reason (absent, unreadable): the install is still told apart,
+        // but nothing claims it is a child profile.
+        [Test]
+        public void IdentityContext_NoFireIdButNotChild_AddsInstallIdOnly()
+        {
+            AnalyticsModule.SetIdentityContext(false, InstallId);
+
+            string json = CrossPromoJson();
+
+            Assert.That(json, Does.Not.Contain("child_profile"));
+            Assert.That(json, Does.EndWith("\"placement\":\"banner\",\"install_id\":\"" + InstallId + "\"," + VersionTail));
+            Assert.IsFalse(Parse(json).child_profile);
+        }
+
+        [TestCase(null)]
+        [TestCase("")]
+        [TestCase("5e0c2a4f9b7d4c1e8a3f6b2d9c0e1f4")]
+        [TestCase("5E0C2A4F9B7D4C1E8A3F6B2D9C0E1F47")]
+        [TestCase("5e0c2a4f-9b7d-4c1e-8a3f-6b2d9c0e1f47")]
+        [TestCase("5e0c2a4f9b7d4c1e8a3f6b2d9c0e1f\",")]
+        public void IdentityContext_InvalidInstallId_IsNotSent(string installId)
+        {
+            AnalyticsModule.SetIdentityContext(true, installId);
+
+            string json = CrossPromoJson();
+
+            Assert.That(json, Does.Not.Contain("install_id"));
+            Assert.That(json, Does.EndWith("\"placement\":\"banner\",\"child_profile\":true," + VersionTail));
+            Assert.IsTrue(Parse(json).child_profile);
+        }
+
+        [Test]
+        public void IdentityContext_Cleared_RemovesTheFields()
+        {
+            AnalyticsModule.SetIdentityContext(true, InstallId);
+            AnalyticsModule.SetIdentityContext(false, null);
+
+            Assert.That(CrossPromoJson(), Does.EndWith("\"placement\":\"banner\"," + VersionTail));
         }
 
         // ---------- IsTransientHttpError ----------

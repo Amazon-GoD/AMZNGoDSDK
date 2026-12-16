@@ -1,21 +1,25 @@
-# AMZN GoD SDK for Unity — 1.0.14
+# AMZN GoD SDK for Unity — 1.0.15
 
-Стабильная версия от 24 ноября 2026 года. В Unity Package Manager можно
+Стабильная версия от 16 декабря 2026 года. В Unity Package Manager можно
 закрепить пакет ссылкой:
 
-`https://github.com/Amazon-GoD/AMZNGoDSDK.git#v1.0.14`
+`https://github.com/Amazon-GoD/AMZNGoDSDK.git#v1.0.15`
 
 Ветка `#Releases` содержит последний стабильный релиз. Репозиторий
 публичный: ключи и конфиги игр (`google-services.json`, `amzn_god_sdk.json`,
 `AppLovinSettings.asset`) в него не кладутся.
 
-[Изменения 1.0.14](CHANGELOG.md) · [Установка и интеграция](Documentation~/README.md)
+[Изменения 1.0.15](CHANGELOG.md) · [Установка и интеграция](Documentation~/README.md)
 · [Android-зависимости и миграция](Documentation~/ANDROID-DEPENDENCIES.md)
 
-Версия 1.0.14 добавляет поле `10s_cross` в JSON креативов (крестик видео
+Версия 1.0.15 различает в аналитике установки без Fire ID: их события несут
+`install_id` (случайный идентификатор установки), а на детском профиле Amazon
+Kids ещё и `child_profile`. В играх ничего менять не нужно; бэкенд игнорирует
+оба поля, пока не научится их сохранять.
+Версия 1.0.14 добавила поле `10s_cross` в JSON креативов (крестик видео
 кросс-промо на 10-й секунде), галочки источников баннера в SDK Settings
 (кросс-промо и AppLovin MAX; без кросс-промо баннер MAX показывается сразу) и
-убирает из модуля Amazon IAP 32-битную нативную библиотеку: модуль собирается
+убрала из модуля Amazon IAP 32-битную нативную библиотеку: модуль собирается
 под ARM64.
 Версия 1.0.13 добавила отключение отдельного провайдера баннера
 (`SetBannerProviderEnabled`: только кросс-промо или только AppLovin MAX).

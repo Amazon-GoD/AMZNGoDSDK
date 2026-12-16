@@ -12,6 +12,11 @@ namespace AMZNGoDSDK.Runtime
     /// class reports an empty string rather than a hash derived from another source; callers
     /// decide how to encode that (AnalyticsModule sends device_id_hash="unattributed", while the
     /// Adjust tracker URL simply omits the fire_adid parameter).
+    ///
+    /// For such devices the class also says why the ID is missing when it knows
+    /// (<see cref="IsChildProfile"/>) and keeps a random per-install ID
+    /// (<see cref="GetOrCreateInstallId"/>). That ID goes out as a field of its own and never
+    /// takes the place of device_id_hash.
     /// </summary>
     public static class DeviceIdProvider
     {
@@ -19,7 +24,9 @@ namespace AMZNGoDSDK.Runtime
         private const string CacheKeyRaw = "cp_device_id_raw";
         private const string CacheKeyParam = "cp_device_id_param";
         private const string Tag = "[CrossPromoTracking:DeviceId]";
-        private const string ZeroFireAdId = "00000000-0000-0000-0000-000000000000";
+        // Not a cp_* key: this is new state, there is no older install to stay compatible with.
+        private const string InstallIdKey = "amzn_install_id";
+        private const int InstallIdLength = 32;
 
         /// <summary>The only accepted identifier source (also the Adjust URL parameter name).</summary>
         private const string FireAdIdParam = "fire_adid";
@@ -40,6 +47,9 @@ namespace AMZNGoDSDK.Runtime
         private static int _requestGeneration;
         private static int _requestSequence;
 
+        // Set only by a successful system read that returned the all-zero ID.
+        private static bool _zeroIdSeen;
+
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
         private static void ResetStaticState() => BeginSession();
 
@@ -53,6 +63,7 @@ namespace AMZNGoDSDK.Runtime
             _requestInFlight = false;
             _lastRequestTime = float.NegativeInfinity;
             _requestGeneration++;
+            _zeroIdSeen = false;
 #if !AMZN_ADJUST_ENABLED
             _resolvedWithoutFireId = false;
 #endif
@@ -70,6 +81,46 @@ namespace AMZNGoDSDK.Runtime
 
         /// <summary>Adjust URL parameter name. Always "fire_adid" — no other source is used.</summary>
         public static string DeviceIdParamName => FireAdIdParam;
+
+        /// <summary>
+        /// True when Fire OS answered the advertising ID read with the all-zero UUID, which is how
+        /// an Amazon Kids child profile reports it. False while the ID is unresolved, when the ID is
+        /// simply absent, and when the system read failed: the Adjust fallback cannot tell a child
+        /// profile from an SDK that is not up yet.
+        /// </summary>
+        public static bool IsChildProfile => _sessionValidated && _zeroIdSeen;
+
+        /// <summary>
+        /// Random ID of this installation: 32 lowercase hex characters, created on the first call
+        /// and kept in PlayerPrefs. It is derived from nothing on the device or the account and is
+        /// not shared between apps; clearing the app data or reinstalling makes a new one. Analytics
+        /// asks for it only when there is no Fire ID, so that such installs (child profiles first of
+        /// all) can still be told apart. Main thread only.
+        /// </summary>
+        public static string GetOrCreateInstallId()
+        {
+            string saved = PlayerPrefs.GetString(InstallIdKey, "");
+            if (IsValidInstallId(saved))
+                return saved;
+
+            string created = Guid.NewGuid().ToString("N");
+            PlayerPrefs.SetString(InstallIdKey, created);
+            PlayerPrefs.Save();
+            return created;
+        }
+
+        // Internal for EditMode tests.
+        internal static bool IsValidInstallId(string value)
+        {
+            if (value == null || value.Length != InstallIdLength)
+                return false;
+            foreach (char c in value)
+            {
+                if (!(c >= '0' && c <= '9') && !(c >= 'a' && c <= 'f'))
+                    return false;
+            }
+            return true;
+        }
 
         public static string GetCachedDeviceIdHash()
         {
@@ -157,8 +208,11 @@ namespace AMZNGoDSDK.Runtime
 
                     if (string.IsNullOrEmpty(id))
                         Debug.Log($"{Tag} advertising_id is absent — no Fire ID on this device.");
-                    else if (id == ZeroFireAdId)
+                    else if (IsZeroId(id))
+                    {
+                        _zeroIdSeen = true;
                         Debug.Log($"{Tag} advertising_id is all zeros (child profile) — no usable Fire ID.");
+                    }
                     else
                         rawId = id;
 
@@ -204,7 +258,30 @@ namespace AMZNGoDSDK.Runtime
 
         // Internal for EditMode tests.
         internal static bool IsUsableId(string rawId) =>
-            !string.IsNullOrWhiteSpace(rawId) && rawId.Trim() != ZeroFireAdId;
+            !string.IsNullOrWhiteSpace(rawId) && !IsZeroId(rawId);
+
+        /// <summary>
+        /// The ID a child profile reports: zeros and dashes only. Not compared with one exact
+        /// string, because Amazon's own documentation gives the value with 11 zeros in the last
+        /// group instead of 12; either form must neither be hashed as a device nor be missed as a
+        /// child profile.
+        /// </summary>
+        // Internal for EditMode tests.
+        internal static bool IsZeroId(string rawId)
+        {
+            if (string.IsNullOrWhiteSpace(rawId))
+                return false;
+
+            bool hasZero = false;
+            foreach (char c in rawId.Trim())
+            {
+                if (c == '0')
+                    hasZero = true;
+                else if (c != '-')
+                    return false;
+            }
+            return hasZero;
+        }
 
         private static void ClearPersistentCache()
         {
