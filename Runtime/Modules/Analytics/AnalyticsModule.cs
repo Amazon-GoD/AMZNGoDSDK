@@ -33,6 +33,10 @@ namespace AMZNGoDSDK.Runtime
     // cp_hub_open, cp_minigame_enter / cp_minigame_exit и поля контекста у cp_impression /
     // cp_click. Покупка и клик, который её начал, — критичные события: очередь их не вытесняет,
     // часы устройства их не отменяют, а повтор идёт раз в минуту (см. AnalyticsEventQueue).
+    // An install without a Fire ID (an Amazon Kids child profile first of all) used to be visible
+    // only as device_id_hash "unattributed", the same for every such device. Its events now also
+    // carry install_id and, when the system reported the all-zero ID, child_profile
+    // (see ApplyIdentityContext). Events from a device with a Fire ID do not change.
     public class AnalyticsModule : ModuleBase
     {
         private const long MinTimestampMs = 1577836800000L;
@@ -91,6 +95,11 @@ namespace AMZNGoDSDK.Runtime
         // Группа теста. Статическое поле, потому что билдеры событий статические, а конфиг
         // кросс-промо этой сборке не виден: группу задаёт снаружи тот, кто её знает.
         private static string s_abGroup;
+
+        // What the events of a session without a Fire ID say about it. Static because the event
+        // builders are static. Both stay empty on a device with a Fire ID.
+        private static bool s_childProfile;
+        private static string s_installId;
 
         private string _baseUrl;
         private string _apiKey;
@@ -159,6 +168,18 @@ namespace AMZNGoDSDK.Runtime
         // Идентичность для баннерной пачки: null, пока device_id не резолвился, — такая пачка
         // привяжется к первому резолву (BannerImpressionBatcher.BindIdentity) и до него не уйдёт.
         private string BannerBatchIdentity => _deviceIdResolved ? EventDeviceIdHash : null;
+
+        /// <summary>
+        /// Sets the <c>child_profile</c> and <c>install_id</c> fields of every event built from now
+        /// on. An event already in the queue keeps the fields it was built with. An install ID that
+        /// is not 32 lowercase hex characters is not sent.
+        /// </summary>
+        // Internal for EditMode tests.
+        internal static void SetIdentityContext(bool childProfile, string installId)
+        {
+            s_childProfile = childProfile;
+            s_installId = DeviceIdProvider.IsValidInstallId(installId) ? installId : null;
+        }
 
         /// <param name="consoleId">Console ID из настроек Analytics; пусто — поле console_id не отправляется.</param>
         /// <param name="adjustAppToken">Ключ Adjust, если модуль Adjust включён, иначе null.</param>
@@ -255,6 +276,8 @@ namespace AMZNGoDSDK.Runtime
             _criticalSendsInFlight = 0;
             _deviceIdHash = null;
             _deviceIdResolved = false;
+            // The identity is unknown again, and so is the reason it may be missing.
+            SetIdentityContext(false, null);
         }
 
         private IEnumerator InitializeRoutine()
@@ -262,7 +285,8 @@ namespace AMZNGoDSDK.Runtime
             yield return ResolveDeviceId();
 
             if (string.IsNullOrEmpty(_deviceIdHash))
-                Debug.LogWarning($"{Tag} Fire ID unavailable — events will be sent with device_id_hash='{UnattributedDeviceId}'");
+                Debug.LogWarning($"{Tag} Fire ID unavailable — events will be sent with device_id_hash='{UnattributedDeviceId}', " +
+                                 $"child_profile={(s_childProfile ? "true" : "false")}, install_id={(string.IsNullOrEmpty(s_installId) ? "none" : s_installId)}");
             else
                 Debug.Log($"{Tag} Device ID resolved: {_deviceIdHash}");
 
@@ -289,6 +313,7 @@ namespace AMZNGoDSDK.Runtime
                 _deviceIdHash = DeviceIdProvider.TryResolveAndCache();
                 if (_deviceIdHash != null)
                 {
+                    ApplyIdentityContext();
                     _deviceIdResolved = true;
                     yield break;
                 }
@@ -303,7 +328,36 @@ namespace AMZNGoDSDK.Runtime
             // но события всё равно отправляем, с идентификатором UnattributedDeviceId.
             Debug.LogWarning($"{Tag} No Fire ID after {DeviceIdMaxAttempts} attempts — falling back to device_id_hash='{UnattributedDeviceId}'");
             _deviceIdHash = string.Empty;
+            ApplyIdentityContext();
             _deviceIdResolved = true;
+        }
+
+        /// <summary>
+        /// Runs on every resolve verdict, at startup and on the foreground refresh, before the
+        /// verdict is published: an event waiting for the resolve is built with the fields already
+        /// set. With a Fire ID both fields are cleared. Without one the install ID is read (and
+        /// created on the first such launch) and <c>child_profile</c> follows the system read.
+        /// </summary>
+        private void ApplyIdentityContext()
+        {
+            if (!string.IsNullOrEmpty(_deviceIdHash))
+            {
+                SetIdentityContext(false, null);
+                return;
+            }
+
+            string installId = null;
+            try
+            {
+                installId = DeviceIdProvider.GetOrCreateInstallId();
+            }
+            catch (Exception e)
+            {
+                // A failed PlayerPrefs write must not stop the resolve: the events go without install_id.
+                Debug.LogWarning($"{Tag} Install ID is not available ({e.GetType().Name}) — events go without install_id");
+            }
+
+            SetIdentityContext(DeviceIdProvider.IsChildProfile, installId);
         }
 
         private IEnumerator TrySendFirstOpen()
@@ -1637,6 +1691,7 @@ namespace AMZNGoDSDK.Runtime
         private static string BuildVersionFields(string abGroup = null, bool clockBad = false) =>
             BuildAbGroupField(abGroup) +
             (clockBad ? "\"clock_bad\":true," : string.Empty) +
+            BuildIdentityContextFields() +
             $"\"sdk_version\":\"{EscapeJson(SdkPackageVersion.Value)}\"," +
             $"\"app_version\":\"{EscapeJson(AppVersion)}\",";
 
@@ -1668,6 +1723,15 @@ namespace AMZNGoDSDK.Runtime
             priceUsd > 0f && !float.IsInfinity(priceUsd)
                 ? $"\"price_usd_sdk\":{priceUsd.ToString("R", CultureInfo.InvariantCulture)},"
                 : string.Empty;
+
+        /// <summary>
+        /// <c>child_profile</c> and <c>install_id</c>, right before <c>sdk_version</c>, in the events
+        /// of a session without a Fire ID (see <see cref="ApplyIdentityContext"/>). Empty otherwise:
+        /// the payload is then the same as before these fields existed.
+        /// </summary>
+        private static string BuildIdentityContextFields() =>
+            (s_childProfile ? "\"child_profile\":true," : string.Empty) +
+            (string.IsNullOrEmpty(s_installId) ? string.Empty : $"\"install_id\":\"{EscapeJson(s_installId)}\",");
 
         /// <summary>Поле <c>n</c> склеенных баннерных показов; у одиночных событий его нет.</summary>
         private static string BuildCountField(int count) =>

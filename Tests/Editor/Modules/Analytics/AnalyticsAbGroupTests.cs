@@ -253,5 +253,33 @@ namespace AMZNGoDSDK.Runtime.Tests
 
             Assert.That(json, Does.Contain("\"ab_group\":\"" + Group + "\",\"clock_bad\":true,\"sdk_version\""));
         }
+
+        // ---------- together with the identity of an install without a Fire ID (1.0.15) ----------
+
+        // Both descriptions of the session stand before sdk_version: the test group and clock_bad
+        // first, then child_profile and install_id right before sdk_version, where 1.0.15 put them.
+        [Test]
+        public void IdentityContext_IsWrittenAfterTheGroupAndClockBad()
+        {
+            const string installId = "5e0c2a4f9b7d4c1e8a3f6b2d9c0e1f47";
+            AnalyticsModule.SetIdentityContext(true, installId);
+
+            try
+            {
+                var context = new CrossPromoEventContext { Mode = "iap", ClickId = "click-1" };
+
+                string json = AnalyticsModule.BuildCrossPromoEventJson(
+                    "cp_click", "iap:mg", "donor.app", "unattributed", Ts, "evt", "hub", 0, context, Group, true);
+
+                Assert.That(json, Does.EndWith(
+                    "\"ab_group\":\"" + Group + "\",\"clock_bad\":true," +
+                    "\"child_profile\":true,\"install_id\":\"" + installId + "\"," + Tail(null)));
+            }
+            finally
+            {
+                // A static field of the module: the other fixtures expect it empty.
+                AnalyticsModule.SetIdentityContext(false, null);
+            }
+        }
     }
 }

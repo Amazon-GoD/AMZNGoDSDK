@@ -37,11 +37,17 @@ Add the package to `Packages/manifest.json` (or through
 ```
 
 - `#Releases` — always the latest release.
-- `#vX.Y.Z` (currently `#v1.0.14`) — pin an exact release version.
+- `#vX.Y.Z` (currently `#v1.0.15`) — pin an exact release version.
 
-Version 1.0.14 adds the `10s_cross` field of the creative JSON (cross-promo
+Version 1.0.15 tells installs without a Fire ID apart in analytics: their
+events carry `install_id` and, on an Amazon Kids child profile,
+`child_profile` (see
+[Analytics persistence and identity](#analytics-persistence-and-identity)).
+Games need no changes; the backend ignores the two fields until it is taught
+to store them.
+Version 1.0.14 added the `10s_cross` field of the creative JSON (cross-promo
 video close button at the 10th second), the **Banner Sources** checkboxes in
-SDK Settings and removes the 32-bit native library from the Amazon IAP module,
+SDK Settings and removed the 32-bit native library from the Amazon IAP module,
 which now builds for ARM64.
 Version 1.0.13 added a per-provider banner switch (`SetBannerProviderEnabled`).
 Version 1.0.12 fixed hiding of the cross-promo banner when the AppLovin MAX
@@ -532,6 +538,39 @@ IAP and attribution deduplication includes the validated identity, so the
 first corresponding event after an ID reset can be sent again. `first_open`
 remains once per installation/app type. Upgrading old deduplication markers
 can cause one additional IAP/attribution event; backend upserts remain required.
+
+An install without a Fire ID sends `device_id_hash: "unattributed"`, the same
+value for every such device. An Amazon Kids child profile is the usual case:
+Fire OS reports its advertising ID as all zeros. Events built in such a session
+carry two more fields, right before `sdk_version`:
+
+```json
+{"event_name":"cp_click","event_id":"9a8b7c6d5e4f40312a1b0c9d8e7f6a5b","paid_app_id":"com.example.paid","donor_app_id":"com.example.donor","device_id_hash":"unattributed","placement":"banner","child_profile":true,"install_id":"5e0c2a4f9b7d4c1e8a3f6b2d9c0e1f47","sdk_version":"1.0.15","app_version":"2.7.9","ts":1791480000000}
+```
+
+- `child_profile` is `true` only when the system read of the advertising ID
+  succeeded and returned the all-zero ID. It is absent in every other case,
+  including a missing ID and a failed read.
+- `install_id` is 32 lowercase hex characters, random, created on the first
+  launch without a Fire ID and kept in PlayerPrefs (`amzn_install_id`). It is
+  present whenever the Fire ID is confirmed missing, child profile or not. It
+  is not derived from the device or the account, differs between apps on the
+  same device, and is replaced when the app data is cleared or the app is
+  reinstalled.
+
+`device_id_hash` stays `unattributed`: `install_id` counts installs inside one
+app and cannot link a click in one app to a first open in another. Events from
+a device with a Fire ID carry neither field. An event left in the queue by an
+earlier process goes as it was built: one queued by an older SDK version, or an
+early click whose process exited before the Fire ID check finished, has neither
+field. `first_open` is not sent again, so an install that reported it
+before the update has no `install_id` on that event. `iap_link` and
+`attribution` are still not sent without a Fire ID.
+
+The backend ignores both fields until they are added to its allowlist of
+top-level fields (see "Backend banner batching and version fields"): a boolean
+and a 32-character value do not pass the current "short version-like" rule, and
+the allowlist is applied to clicks and first opens only.
 
 ### Offline pause integration
 

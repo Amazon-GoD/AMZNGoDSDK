@@ -9,7 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 Needs backend support for the new events and fields before it is released.
 Games without mini-games need no changes: with no `MiniGameId` in the IAP
-settings and no arm chosen, every payload is built as in 1.0.14.
+settings and no arm chosen, every payload is built as in 1.0.15.
 
 ### Added
 
@@ -63,6 +63,32 @@ Compared with the task for 1.1.0: no `iap_share` bucket experiment or QA
 devices (the game switches the arm itself), no `iap_videos` / `minigame_id`
 (the `IapSku` of an ordinary creative is used), no `iap_minigames` overrides,
 `iap_sales_enabled` or `paid_package`, and no new `SimulatedAmazonStore` modes.
+
+## [1.0.15] - 2026-12-16
+
+Games need no code changes. The backend has to store the two new fields before
+they are of any use; a backend that does not know them ignores them.
+
+### Added
+
+- **Child profiles are told apart in analytics.** An Amazon Kids child profile
+  has no Fire ID (Fire OS reports the advertising ID as all zeros), so its
+  events went out as `device_id_hash: "unattributed"`, the same as every other
+  device without a Fire ID. Events built in a session without a Fire ID now
+  carry `install_id` (32 hex, random, per installation, kept in PlayerPrefs)
+  and, when the system reported the all-zero ID, `child_profile: true`, both
+  right before `sdk_version`. `device_id_hash` stays `unattributed`. Events
+  from a device with a Fire ID do not change. `first_open` is not sent again,
+  and `iap_link` / `attribution` are still not sent without a Fire ID. See
+  "Analytics persistence and identity" in the README.
+
+### Changed
+
+- An advertising ID made of zeros and dashes only is treated as the all-zero
+  ID whatever its length. Before, only the exact 36-character value was: a
+  shorter all-zero value (Amazon's documentation prints the child-profile ID
+  with 11 zeros in the last group) would have been hashed as a device ID shared
+  by every such profile.
 
 ## [1.0.14] - 2026-11-24
 
