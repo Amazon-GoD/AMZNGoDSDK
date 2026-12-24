@@ -41,6 +41,9 @@ subscriptions work as in 1.0.15.
 
 ### Fixed
 
+- Firebase starts on devices without Google Play services (Amazon Fire). Before,
+  the module stopped at the dependency check when they were missing, and Remote
+  Config parameters (the ads and subscriptions switch included) were not read.
 - A subscription without banner images no longer takes a turn in the
   `ShowSubBanner` rotation. SDK Settings stores an empty `default` placement for
   every subscription, so on its turn the call logged an error and showed
