@@ -32,6 +32,7 @@ namespace AMZNGoDSDK.Runtime
             if (settings == null) throw new ArgumentNullException(nameof(settings));
             Construct(settings.Enabled, settings.EnableAnalytics, settings.EnableCrashlytics, settings.EnableRemoteConfig);
             _adjustEnableRemoteConfigKey = FirebaseSettingData.NormalizeAdjustEnableRemoteConfigKey(settings.AdjustEnableRemoteConfigKey);
+            _monetizationRemoteConfigKey = FirebaseSettingData.NormalizeMonetizationRemoteConfigKey(settings.MonetizationRemoteConfigKey);
             _remoteConfigFetchTimeoutSeconds = settings.RemoteConfigFetchTimeoutSeconds > 0
                 ? settings.RemoteConfigFetchTimeoutSeconds : FirebaseSettingData.DefaultFetchTimeoutSeconds;
             _remoteConfigMinimumFetchIntervalSeconds = settings.RemoteConfigMinimumFetchIntervalSeconds > 0
@@ -50,6 +51,7 @@ namespace AMZNGoDSDK.Runtime
             _crashlyticsEnabled = enableCrashlytics;
             _remoteConfigEnabled = remoteConfigEnabled;
             _adjustEnableRemoteConfigKey = FirebaseSettingData.AdjustEnableTestId;
+            _monetizationRemoteConfigKey = FirebaseSettingData.DefaultMonetizationRemoteConfigKey;
         }
 
         public override void Initialize()
@@ -193,13 +195,13 @@ namespace AMZNGoDSDK.Runtime
             _isInitializing = false;
             IsRemoteConfigReady = false;
             LastRemoteConfigFetchSucceeded = false;
-            _forceRemoteConfigFetchOnStartup = false;
             _adjustStartupRequested = false;
             _adjustStartupDecisionApplied = false;
             _remoteGroups.Clear();
             ClearAll();
             OnInitialized = null;
             OnRemoteConfigReady = null;
+            OnMonetizationResolved = null;
         }
 
         private void OnDestroy() => Cleanup();

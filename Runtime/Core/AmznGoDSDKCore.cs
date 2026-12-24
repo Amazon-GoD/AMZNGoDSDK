@@ -148,6 +148,12 @@ namespace AMZNGoDSDK.Runtime
 
 #if AMZN_FIREBASE_ENABLED
             _firebaseModule.Construct(firebaseSettings);
+            // Без Remote Config выключателя нет: реклама и подписки включены.
+            if (_firebaseModule.IsRemoteConfigConfigured)
+            {
+                SdkMonetization.Begin(_firebaseModule.LastMonetizationDecision);
+                _firebaseModule.OnMonetizationResolved += SdkMonetization.Resolve;
+            }
 #endif
 
 #if AMZN_CROSSPROMO_ENABLED
@@ -185,6 +191,10 @@ namespace AMZNGoDSDK.Runtime
 
 #if AMZN_IAP_ENABLED
             _inAppPurchaseModule.Construct(inAppPurchaseSettings);
+#if AMZN_CROSSPROMO_ENABLED
+            // Нативный баннер MAX рисуется поверх любого Unity UI, в том числе поверх баннера подписки.
+            _inAppPurchaseModule.SubscriptionBannerVisibilityChanged += _crossPromoModule.SetCoveredBySubscriptionBanner;
+#endif
 #endif
 
 #if AMZN_APPLOVIN_ENABLED
@@ -237,6 +247,54 @@ namespace AMZNGoDSDK.Runtime
         }
         #endregion
 
+        #region Monetization switch
+
+        /// <summary>
+        /// Whether ads and subscriptions are allowed. Controlled by one Firebase Remote Config
+        /// parameter (SDK Settings → Firebase → Monetization Remote Config Key, by default
+        /// <c>monetization_enable</c>). While false, ads do not show (<c>onClose</c> still fires, and
+        /// <c>ShowRewarded</c> grants the reward right away), both banners are hidden,
+        /// <c>ShowSubBanner</c> returns false and <c>BuyProduct</c> rejects subscriptions. Active
+        /// subscriptions keep working. Hide your own subscription buttons by this flag.
+        /// <para>
+        /// Also false during the very first launch until Firebase answers (bounded by the fetch
+        /// timeout). Always true when Firebase or Remote Config is off in SDK Settings.
+        /// </para>
+        /// </summary>
+        public bool IsMonetizationEnabled => SdkMonetization.IsEnabled;
+
+        /// <summary>
+        /// Raised when <see cref="IsMonetizationEnabled"/> changes, at most a few seconds after the
+        /// start. Read the property as well: the value may be final before you subscribe.
+        /// </summary>
+        public event Action<bool> OnMonetizationChanged
+        {
+            add => SdkMonetization.Changed += value;
+            remove => SdkMonetization.Changed -= value;
+        }
+
+        /// <summary>
+        /// Реклама выключена — запрос закрывается сразу, до источников и аналитики. Награда за
+        /// rewarded выдаётся без показа: ролика нет не по вине игрока, и кнопка должна сработать.
+        /// </summary>
+        private static bool CloseAdWhileMonetizationOff(Action onClose, Action onRewarded = null)
+        {
+            if (SdkMonetization.IsEnabled)
+                return false;
+
+            Debug.Log("[AMZNGoDSDK] Ad request closed without an ad: ads are switched off by Remote Config or its first response is pending." +
+                      (onRewarded != null ? " Reward granted." : string.Empty));
+
+            // Исключение в выдаче награды не должно оставить игру без onClose.
+            try { onRewarded?.Invoke(); }
+            catch (Exception exception) { Debug.LogException(exception); }
+
+            onClose?.Invoke();
+            return true;
+        }
+
+        #endregion
+
         #region Ads (cross-promo -> AppLovin mediation)
 
         // Порядок источников фиксирован: пока у кросс-промо остаются креативы с незакрытым
@@ -257,6 +315,7 @@ namespace AMZNGoDSDK.Runtime
         /// </summary>
         public void ShowVideoPromo(Action onClose = null, Action onCTAClick = null)
         {
+            if (CloseAdWhileMonetizationOff(onClose)) return;
             if (TryShowCrossPromoVideo(onClose, onCTAClick)) return;
             if (TryShowMediationInterstitial(onClose)) return;
             if (TryShowCrossPromoFallback(false, onClose, onCTAClick)) return;
@@ -266,6 +325,7 @@ namespace AMZNGoDSDK.Runtime
         /// <summary>Shows an interstitial: cross-promo within caps, MAX, then JSON beyond caps.</summary>
         public void ShowInterstitial(Action onClose = null, Action onCTAClick = null)
         {
+            if (CloseAdWhileMonetizationOff(onClose)) return;
             if (TryShowCrossPromoInterstitial(onClose, onCTAClick)) return;
             if (TryShowMediationInterstitial(onClose)) return;
             if (TryShowCrossPromoFallback(false, onClose, onCTAClick)) return;
@@ -276,9 +336,12 @@ namespace AMZNGoDSDK.Runtime
         /// Shows a rewarded ad: cross-promo within caps, MAX, then JSON beyond caps.
         /// <paramref name="onRewarded"/> fires when the video completes (cross-promo) or when
         /// MAX grants the reward (mediation), always before <paramref name="onClose"/>.
+        /// While <see cref="IsMonetizationEnabled"/> is false no ad is shown and both callbacks
+        /// fire immediately: the player gets the reward for free.
         /// </summary>
         public void ShowRewarded(Action onClose = null, Action onCTAClick = null, Action onRewarded = null)
         {
+            if (CloseAdWhileMonetizationOff(onClose, onRewarded)) return;
             if (TryShowCrossPromoRewarded(onClose, onCTAClick, onRewarded)) return;
             if (TryShowMediationRewarded(onClose, onRewarded)) return;
             if (TryShowCrossPromoFallback(true, onClose, onCTAClick, onRewarded)) return;
@@ -1163,8 +1226,32 @@ namespace AMZNGoDSDK.Runtime
 #endif
 
             InitializeModules(modules);
+
+#if AMZN_FIREBASE_ENABLED
+            if (SdkMonetization.IsPending)
+                yield return WaitForFirstMonetizationDecision();
+#endif
             yield break;
         }
+
+#if AMZN_FIREBASE_ENABLED
+        /// <summary>
+        /// Первый запуск установки: реклама и баннеры подписок ждут ответа Firebase, но не
+        /// бесконечно. Поздний ответ всё равно применится через OnMonetizationResolved.
+        /// </summary>
+        private IEnumerator WaitForFirstMonetizationDecision()
+        {
+            float deadline = Time.realtimeSinceStartup + _firebaseModule.StartupDecisionTimeoutSeconds;
+            while (SdkMonetization.IsPending && Time.realtimeSinceStartup < deadline)
+                yield return null;
+
+            if (!SdkMonetization.IsPending)
+                yield break;
+
+            Debug.LogWarning("[AMZNGoDSDK] Remote Config did not answer in time; ads and subscriptions are enabled.");
+            SdkMonetization.Resolve(true);
+        }
+#endif
 
 #if AMZN_INTERNETCONNECTION_ENABLED
         private void EnsureInternetConnectionModule()

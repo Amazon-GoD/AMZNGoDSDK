@@ -124,6 +124,11 @@ package name и URL своими значениями перед размеще�
 Корневой `Weight` не меняется; `position` относится только к выбору видео
 внутри cross-promo.
 
+## Выключение через Remote Config
+
+Параметр `monetization_enable` = `false` выключает видео, rewarded и баннер кросс-промо вместе с
+AppLovin и подписками: см. [Monetization Remote Config](../Firebase/MonetizationRemoteConfig.md).
+
 ## Лимиты показов и AppLovin
 
 Лимиты кросс-промо (`cap`, либо `MaxShowCount` в старых конфигах) применяются
@@ -381,7 +386,8 @@ void AddMiniGamesOwnedChangedListener(Action listener);                         
 
 - `BuyMiniGame` — кнопка UNLOCK в хабе. `onResult` приходит ровно один раз на
   любой исход. Сразу `Blocked`, без обращения к Amazon: `not_ready` (до
-  `IsIapHubCatalogReady`), `unknown_minigame`, `sales_disabled`, `iap_disabled`.
+  `IsIapHubCatalogReady`), `unknown_minigame`, `sales_disabled`, `iap_disabled`,
+  `monetization_disabled` (мини-игра продаётся подпиской, а подписки выключены через Remote Config).
 - `MiniGamePurchased` — покупка состоялась: `SuccessNew` / `ApprovedLater` (один
   раз на чек) и `AlreadyOwned` (исход тапа). Если `Placement == "hub"`, хаб уже
   открыт; иначе игра открывает хаб и вызывает

@@ -11,7 +11,6 @@ namespace AMZNGoDSDK.Runtime
     {
         private int _remoteConfigFetchTimeoutSeconds = FirebaseSettingData.DefaultFetchTimeoutSeconds;
         private int _remoteConfigMinimumFetchIntervalSeconds = FirebaseSettingData.DefaultMinimumFetchIntervalSeconds;
-        private bool _forceRemoteConfigFetchOnStartup;
         private readonly Dictionary<string, string> _remoteGroups = new Dictionary<string, string>();
 
         /// <summary>Initial resolution finished; cached values or local defaults may be in use.</summary>
@@ -42,17 +41,12 @@ namespace AMZNGoDSDK.Runtime
 
                 // Failed or throttled fetches fault these tasks on Android and iOS, so the catch below
                 // handles them; reaching the next line means the fetch succeeded.
-                if (_forceRemoteConfigFetchOnStartup)
-                {
-                    await remoteConfig.FetchAsync(TimeSpan.Zero);
-                    if (!IsCurrentInitialization(version) || IsRemoteConfigReady) return;
-                    await remoteConfig.ActivateAsync();
-                }
-                else
-                {
-                    // A false result means nothing new was activated, not a failed fetch.
-                    await remoteConfig.FetchAndActivateAsync();
-                }
+                // Always bypass the minimum fetch interval: adjust_enable and monetization_enable have
+                // to reach the next launch, not the one after the 12-hour cache expires.
+                await remoteConfig.FetchAsync(TimeSpan.Zero);
+                if (!IsCurrentInitialization(version) || IsRemoteConfigReady) return;
+                // A false result means nothing new was activated, not a failed fetch.
+                await remoteConfig.ActivateAsync();
                 if (!IsCurrentInitialization(version) || IsRemoteConfigReady) return;
                 LastRemoteConfigFetchSucceeded = true;
             }
@@ -111,6 +105,7 @@ namespace AMZNGoDSDK.Runtime
             if (IsRemoteConfigReady) return;
             ApplyAdjustStartupFallback();
             IsRemoteConfigReady = true;
+            ResolveMonetization();
             int version = _initializationVersion;
             // Snapshot permits feature callbacks to unregister other queued tests safely.
             var pending = new List<string>(_pendingTests);

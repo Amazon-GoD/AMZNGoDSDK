@@ -10,9 +10,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 Needs backend support for the new events and fields before it is released.
 Games without mini-games need no changes: with no `MiniGameId` in the IAP
 settings and no arm chosen, every payload is built as in 1.0.15.
+Without the new Remote Config parameter ads and subscriptions work as in 1.0.15.
 
 ### Added
 
+- **Remote switch for ads and subscriptions.** The Firebase Remote Config
+  parameter `monetization_enable` set to `false` turns off interstitial and
+  rewarded ads, the cross-promo and AppLovin MAX banners, `ShowSubBanner` and
+  new subscription purchases, starting from the next launch. MAX is not
+  initialized while ads are off. Active subscriptions, one-time and consumable
+  purchases are not affected. The parameter name is set in SDK Settings →
+  Firebase → Monetization Remote Config Key. See
+  `Runtime/Modules/Firebase/MonetizationRemoteConfig.md`.
+- While ads are off, `ShowRewarded` shows nothing and grants the reward at once
+  (`onRewarded`, then `onClose`). The same applies on the first launch until
+  Remote Config answers.
+- `AmznGoDSDKCore.IsMonetizationEnabled` / `OnMonetizationChanged`: hide the
+  game's own subscription buttons.
 - **Mini-games sold as in-app products, and the games hub.** A cross-promo
   creative with an `IapSku` (a field of an ordinary `Videos` entry) can sell a
   mini-game built into the same app instead of opening the store. See "Мини-игры
@@ -53,9 +67,29 @@ settings and no arm chosen, every payload is built as in 1.0.15.
 
 ### Changed
 
+- With Remote Config enabled the SDK fetches it on every launch. Before, games
+  without Adjust fetched at most once per **Fetch interval** (12 hours).
+- On the first launch after an install, ads and subscription banners wait for
+  the first Remote Config answer, at most the fetch timeout plus 5 seconds.
+- The rotation of subscription banners continues between launches. Before, it
+  restarted with every launch, so a game showing one banner per launch always
+  showed the first one.
+- The cross-promo / MAX banner is hidden while a subscription banner is open:
+  the native MAX banner was drawn on top of it, and a covered cross-promo banner
+  kept counting impressions.
 - "The cross-promo config arrived" is now decided before creatives are filtered
   out as installed or bought, so a pool emptied by the filter no longer makes
   the SDK refetch the config in a loop.
+
+### Fixed
+
+- A subscription without banner images no longer takes a turn in the
+  `ShowSubBanner` rotation. SDK Settings stores an empty `default` placement for
+  every subscription, so on its turn the call logged an error and showed
+  nothing. Placements without images are skipped as well.
+- The rotation moves only when a banner was actually shown.
+- Rotating the device with a subscription banner open no longer restarts the
+  close-button delay.
 
 ### Not in this version
 

@@ -54,7 +54,8 @@ namespace AMZNGoDSDK.Runtime
 
             SetStatus("Preloading ad...");
 
-            while (!sdk.IsVideoReady && elapsed < _maxWaitSeconds)
+            // Реклама выключена параметром Remote Config — предзагрузки не будет, ждать нечего.
+            while (!sdk.IsVideoReady && !SdkMonetization.IsDisabled && elapsed < _maxWaitSeconds)
             {
                 UpdateProgress(elapsed);
                 elapsed += Time.unscaledDeltaTime;
@@ -63,6 +64,8 @@ namespace AMZNGoDSDK.Runtime
 
             if (sdk.IsVideoReady)
                 Debug.Log($"[Bootloader] Preload ready in {elapsed:F2}s, loading {_nextScene}.");
+            else if (SdkMonetization.IsDisabled)
+                Debug.Log($"[Bootloader] Ads are switched off by Remote Config, loading {_nextScene}.");
             else
                 Debug.LogWarning($"[Bootloader] Preload not ready after {_maxWaitSeconds}s, loading {_nextScene} anyway.");
 

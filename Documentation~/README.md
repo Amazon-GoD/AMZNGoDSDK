@@ -205,6 +205,9 @@ sdk.OnBannerProviderChanged += provider =>
 };
 ```
 
+The slot is also hidden while the SDK's own fullscreen subscription banner
+(`ShowSubBanner`) is open. The switches above keep their values.
+
 While MAX is loading its first ad, or has no fill, the cross-promo creative
 stays on screen and `CurrentBannerProvider` is `CrossPromo`; the slot is never
 left empty. `SetAppLovinBannerPosition` applies immediately when the MAX banner
@@ -277,6 +280,22 @@ Apply these dimensions and calculations only to MAX. Cross-Promo remains
 of this SDK; adapt their MAX reservation path using the example above.
 
 MAX reference: [banner sizes and layout](https://support.applovin.com/en/max/unity/ad-formats/banner-and-mrec-ads).
+
+### Remote switch for ads and subscriptions
+
+One Firebase Remote Config parameter, `monetization_enable` by default
+(`AMZN GoD > SDK Settings > Firebase > Monetization Remote Config Key`), turns
+off all ads (video, rewarded, the cross-promo and MAX banners) together with
+subscriptions (`ShowSubBanner` and new subscription purchases). Set it to
+`false` in the Firebase console; it applies from the next launch. Without the
+parameter everything is on. Players who already subscribed keep their access.
+
+`ShowRewarded` called while ads are off shows nothing and grants the reward at
+once (`onRewarded`, then `onClose`), so rewarded buttons can stay. The SDK
+cannot see the game's own subscription UI: hide it by
+`AmznGoDSDKCore.IsMonetizationEnabled` and `OnMonetizationChanged`. Startup
+order, offline behaviour and an example are in
+`Runtime/Modules/Firebase/MonetizationRemoteConfig.md`.
 
 ### Advertising event fields
 

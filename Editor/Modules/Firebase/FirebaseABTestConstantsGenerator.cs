@@ -24,6 +24,12 @@ namespace AMZNGoDSDK.Editor
             if (!string.IsNullOrEmpty(adjustKey) && !Runtime.FirebaseSettingData.IsValidRemoteConfigKey(adjustKey))
                 return Fail("Adjust Remote Config Key — 1–100 символов: латиница, цифры, '_'; первый символ — буква или '_'.", out error);
             adjustKey = Runtime.FirebaseSettingData.NormalizeAdjustEnableRemoteConfigKey(adjustKey);
+            string monetizationKey = settings?.MonetizationRemoteConfigKey?.Trim();
+            if (!string.IsNullOrEmpty(monetizationKey) && !Runtime.FirebaseSettingData.IsValidRemoteConfigKey(monetizationKey))
+                return Fail("Monetization Remote Config Key — 1–100 символов: латиница, цифры, '_'; первый символ — буква или '_'.", out error);
+            monetizationKey = Runtime.FirebaseSettingData.NormalizeMonetizationRemoteConfigKey(monetizationKey);
+            if (monetizationKey == adjustKey)
+                return Fail($"Adjust Remote Config Key и Monetization Remote Config Key совпадают ('{adjustKey}'): один параметр выключал бы и Adjust, и рекламу с подписками.", out error);
             if (!IsValidPath(OutputPath(settings)))
                 return Fail("Файл констант должен быть .cs внутри Assets, вне Editor и скрытых папок; путь без '..'.", out error);
 
@@ -41,6 +47,8 @@ namespace AMZNGoDSDK.Editor
                 if (!IsIdentifier(test.TestId) || test.TestId.Length > 100)
                     return Fail($"{label}: Test ID — 1–100 символов: латиница, цифры, '_'; первый символ — буква или '_'.", out error);
                 if (!ids.Add(test.TestId)) return Fail($"Повторяется Test ID '{test.TestId}'.", out error);
+                if (test.TestId == monetizationKey)
+                    return Fail($"{label}: Test ID '{test.TestId}' занят встроенным выключателем рекламы и подписок. Выберите другой ID или измените Monetization Remote Config Key.", out error);
                 if (test.GroupNames == null || test.GroupNames.Count == 0)
                     return Fail($"{label}: добавьте хотя бы одну группу.", out error);
                 var groups = new HashSet<string>(StringComparer.Ordinal);

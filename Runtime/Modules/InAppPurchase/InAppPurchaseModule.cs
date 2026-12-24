@@ -283,6 +283,21 @@ namespace AMZNGoDSDK.Runtime
             // на диалоге Amazon, а источник покупки потеряться не должен.
             IapAttemptRecord attempt = ctx != null ? BeginHubAttempt(productId, ctx) : null;
 
+            // Подписки выключены параметром Remote Config, в том числе мини-игры, проданные подпиской.
+            // Разовые и расходуемые покупки, а также права уже оформленных подписок это не затрагивает.
+            // В отличие от остальных blocked, игра получает failed: отказ штатный, и экран «покупка…»
+            // должен закрыться. Покупке из хаба ответ приносит HubBlocked.
+            if (SdkMonetization.IsDisabled && IsSubscriptionProduct(productId))
+            {
+                Debug.LogWarning($"[AMZNGoDSDK] Subscriptions are switched off by Remote Config, rejecting {productId}");
+                _analytics.PurchaseBlocked(productId, "monetization_disabled");
+                if (attempt != null)
+                    HubBlocked(attempt, "monetization_disabled");
+                else
+                    SafeInvokePurchaseFailed(productId);
+                return;
+            }
+
             if (attempt != null && DebugPurchasesActive && IsMiniGameSku(productId))
             {
                 BuyProductDebug(productId, attempt);
@@ -1242,6 +1257,15 @@ namespace AMZNGoDSDK.Runtime
         #region Subscription Banner
 
         private SubscriptionBannerPresenter _bannerPresenter;
+
+        /// <summary>
+        /// Баннер подписки появился на экране (true) или убран (false). Ядро прячет по нему
+        /// рекламный баннер: нативный MAX рисуется поверх любого Unity UI.
+        /// </summary>
+        public event Action<bool> SubscriptionBannerVisibilityChanged;
+
+        internal void NotifySubscriptionBannerVisibility(bool visible) =>
+            SubscriptionBannerVisibilityChanged?.Invoke(visible);
 
         /// <summary>Seconds until the banner's close button appears (SDK Settings → In-App Purchase).</summary>
         internal float SubscriptionBannerCloseButtonDelay =>

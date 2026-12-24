@@ -86,6 +86,13 @@ namespace AMZNGoDSDK.Runtime
             CrossPromoModule.OnConfigLoaded += OnModuleConfigLoaded;
             CrossPromoModule.OnBannerFuncsUpdated += OnModuleBannerFuncsUpdated;
             CrossPromoModule.OnPromoPoolChanged += OnModulePromoPoolChanged;
+            SdkMonetization.Changed += OnMonetizationChanged;
+        }
+
+        private void OnMonetizationChanged(bool enabled)
+        {
+            StartInitializationIfNeeded();
+            RefreshBannerUI();
         }
 
         private void OnEnable()
@@ -114,6 +121,7 @@ namespace AMZNGoDSDK.Runtime
             CrossPromoModule.OnConfigLoaded -= OnModuleConfigLoaded;
             CrossPromoModule.OnBannerFuncsUpdated -= OnModuleBannerFuncsUpdated;
             CrossPromoModule.OnPromoPoolChanged -= OnModulePromoPoolChanged;
+            SdkMonetization.Changed -= OnMonetizationChanged;
             HideAppLovinBanner();
             SetCrossPromoVisible(false);
             ReportProvider(BannerProvider.None);
@@ -163,6 +171,10 @@ namespace AMZNGoDSDK.Runtime
         private void StartInitializationIfNeeded()
         {
             if (!isActiveAndEnabled || _initializationCoroutine != null)
+                return;
+
+            // Картинки баннера не качаем, пока реклама выключена; включат — OnMonetizationChanged.
+            if (!SdkMonetization.IsEnabled)
                 return;
 
             if (ReferenceEquals(_downloadConfig, _currentConfig)
@@ -551,9 +563,10 @@ namespace AMZNGoDSDK.Runtime
 
         private bool CanDisplayBanner()
         {
-            if (!isActiveAndEnabled || _explicitlyHidden || bannerGO == null
+            // Выключатель проверяется и без модуля: до привязки к нему баннер показывает креатив.
+            if (!SdkMonetization.IsEnabled || !isActiveAndEnabled || _explicitlyHidden || bannerGO == null
                 || !bannerGO.activeInHierarchy || (isNoAds?.Invoke() ?? false)
-                || (_module != null && (!_module.BannerEnabled || _module.IsVideoPromoVisible)))
+                || (_module != null && !_module.IsBannerSlotOpen))
                 return false;
 
 #if AMZN_APPLOVIN_ENABLED

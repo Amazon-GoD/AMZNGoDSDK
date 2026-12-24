@@ -23,6 +23,11 @@ namespace AMZNGoDSDK.Editor
                 "Опубликуйте значение в Firebase Console и полностью перезапустите приложение.\n" +
                 "Константы в AMZNGoDSDK.Runtime.FirebaseSettingData: AdjustEnableTestId — имя по умолчанию, AdjustEnabledGroup, AdjustDisabledGroup.",
                 MessageType.Info);
+            EditorGUILayout.HelpBox(
+                $"Встроенный выключатель рекламы и подписок: {Runtime.FirebaseSettingData.NormalizeMonetizationRemoteConfigKey(settings.MonetizationRemoteConfigKey)}, " +
+                "значения true / false. Работает без кода и без A/B-теста в этом списке; новое значение действует со следующего запуска игры. " +
+                "Права уже оформленных подписок сохраняются.",
+                MessageType.Info);
             EditorGUILayout.LabelField("Generated Constants File", EditorStyles.miniBoldLabel);
             using (new EditorGUILayout.HorizontalScope())
             {

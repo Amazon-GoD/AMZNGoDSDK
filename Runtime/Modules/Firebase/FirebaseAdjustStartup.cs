@@ -28,7 +28,6 @@ namespace AMZNGoDSDK.Runtime
                 throw new InvalidOperationException("Adjust startup must be resolved once, before Firebase initialization.");
 
             _adjustStartupRequested = true;
-            _forceRemoteConfigFetchOnStartup = true;
             // This key belongs to the SDK. Replace any configured entry with the fixed contract.
             RemoveTest(_adjustEnableRemoteConfigKey);
             RegisterTest(_adjustEnableRemoteConfigKey, FirebaseSettingData.AdjustEnabledGroup);
@@ -39,7 +38,7 @@ namespace AMZNGoDSDK.Runtime
             Run(_adjustEnableRemoteConfigKey);
 
             // Fetch has its own native timeout. This also bounds dependency/setup/activation waits.
-            float deadline = Time.realtimeSinceStartup + _remoteConfigFetchTimeoutSeconds + 5f;
+            float deadline = Time.realtimeSinceStartup + StartupDecisionTimeoutSeconds;
             Initialize();
             int version = _initializationVersion;
             while (IsCurrentInitialization(version) && !IsRemoteConfigReady && Time.realtimeSinceStartup < deadline)

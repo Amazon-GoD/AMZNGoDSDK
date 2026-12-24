@@ -70,6 +70,48 @@ namespace AMZNGoDSDK.Editor.Tests
             Assert.AreEqual(Runtime.FirebaseSettingData.AdjustEnableTestId, Runtime.FirebaseSettingData.NormalizeAdjustEnableRemoteConfigKey("bad-key"));
         }
 
+        [TestCase("true", true)]
+        [TestCase(" True ", true)]
+        [TestCase("1", true)]
+        [TestCase("on", true)]
+        [TestCase("false", false)]
+        [TestCase("FALSE", false)]
+        [TestCase("0", false)]
+        [TestCase("no", false)]
+        public void TryParseRemoteFlag_Readable(string value, bool expected)
+        {
+            Assert.IsTrue(Runtime.FirebaseSettingData.TryParseRemoteFlag(value, out bool enabled));
+            Assert.AreEqual(expected, enabled);
+        }
+
+        [TestCase(null)]
+        [TestCase("")]
+        [TestCase("  ")]
+        [TestCase("disabled")]
+        [TestCase("2")]
+        public void TryParseRemoteFlag_Unreadable(string value)
+        {
+            Assert.IsFalse(Runtime.FirebaseSettingData.TryParseRemoteFlag(value, out _));
+        }
+
+        [Test]
+        public void Validate_MonetizationKey()
+        {
+            var invalid = Settings();
+            invalid.MonetizationRemoteConfigKey = "1-bad";
+            Assert.That(Validate(invalid), Does.Contain("Monetization Remote Config Key"));
+
+            var sameAsAdjust = Settings();
+            sameAsAdjust.MonetizationRemoteConfigKey = Runtime.FirebaseSettingData.AdjustEnableTestId;
+            Assert.That(Validate(sameAsAdjust), Does.Contain("совпадают"));
+
+            var takenByTest = Settings(Test("Ads", Runtime.FirebaseSettingData.DefaultMonetizationRemoteConfigKey, "true", "true", "false"));
+            Assert.That(Validate(takenByTest), Does.Contain("занят встроенным выключателем"));
+
+            takenByTest.MonetizationRemoteConfigKey = "my_ads";
+            Assert.IsNull(Validate(takenByTest));
+        }
+
         [Test]
         public void DefaultGroup_ExplicitOrFirstGroup()
         {

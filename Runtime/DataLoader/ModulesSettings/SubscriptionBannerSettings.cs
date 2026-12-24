@@ -50,6 +50,24 @@ namespace AMZNGoDSDK.Runtime
         /// <summary>Плейсменты в порядке ротации. Первый — плейсмент по умолчанию.</summary>
         public List<SubscriptionBannerPlacement> Placements = new();
 
+        /// <summary>
+        /// Первый плейсмент хотя бы с одной картинкой; null — показывать у подписки нечего.
+        /// Наличие плейсментов ни о чём не говорит: SDK Settings пишет «default» каждой подписке.
+        /// </summary>
+        public SubscriptionBannerPlacement FindFirstWithImage()
+        {
+            if (Placements == null)
+                return null;
+
+            foreach (var placement in Placements)
+            {
+                if (placement != null && placement.HasImage)
+                    return placement;
+            }
+
+            return null;
+        }
+
         /// <summary>Плейсмент по имени, без учёта регистра. null — такого нет.</summary>
         public SubscriptionBannerPlacement FindPlacement(string name)
         {
@@ -77,6 +95,9 @@ namespace AMZNGoDSDK.Runtime
 
         [Tooltip("Задник для вертикального экрана (префаб SubscriptionBanner (Vertical)).")]
         public Sprite Vertical;
+
+        /// <summary>Задана картинка хотя бы одной ориентации.</summary>
+        public bool HasImage => Horizontal != null || Vertical != null;
 
         /// <summary>
         /// Задник под ориентацию экрана. Если картинка нужной ориентации не задана, берётся

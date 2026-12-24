@@ -288,6 +288,8 @@ namespace AMZNGoDSDK.Editor
                 EnableRemoteConfig = runtimeSettings.EnableRemoteConfig,
                 AdjustEnableRemoteConfigKey = string.IsNullOrWhiteSpace(runtimeSettings.AdjustEnableRemoteConfigKey)
                     ? Runtime.FirebaseSettingData.AdjustEnableTestId : runtimeSettings.AdjustEnableRemoteConfigKey,
+                MonetizationRemoteConfigKey = string.IsNullOrWhiteSpace(runtimeSettings.MonetizationRemoteConfigKey)
+                    ? Runtime.FirebaseSettingData.DefaultMonetizationRemoteConfigKey : runtimeSettings.MonetizationRemoteConfigKey,
                 RemoteConfigFetchTimeoutSeconds = runtimeSettings.RemoteConfigFetchTimeoutSeconds > 0
                     ? runtimeSettings.RemoteConfigFetchTimeoutSeconds : Runtime.FirebaseSettingData.DefaultFetchTimeoutSeconds,
                 RemoteConfigMinimumFetchIntervalSeconds = runtimeSettings.RemoteConfigMinimumFetchIntervalSeconds > 0
@@ -666,6 +668,8 @@ namespace AMZNGoDSDK.Editor
                 EnableRemoteConfig = editorSettings.EnableRemoteConfig,
                 AdjustEnableRemoteConfigKey = Runtime.FirebaseSettingData.NormalizeAdjustEnableRemoteConfigKey(
                     editorSettings.AdjustEnableRemoteConfigKey),
+                MonetizationRemoteConfigKey = Runtime.FirebaseSettingData.NormalizeMonetizationRemoteConfigKey(
+                    editorSettings.MonetizationRemoteConfigKey),
                 RemoteConfigFetchTimeoutSeconds = editorSettings.RemoteConfigFetchTimeoutSeconds > 0
                     ? editorSettings.RemoteConfigFetchTimeoutSeconds : Runtime.FirebaseSettingData.DefaultFetchTimeoutSeconds,
                 RemoteConfigMinimumFetchIntervalSeconds = editorSettings.RemoteConfigMinimumFetchIntervalSeconds > 0
