@@ -124,6 +124,11 @@ package name и URL своими значениями перед размеще�
 Корневой `Weight` не меняется; `position` относится только к выбору видео
 внутри cross-promo.
 
+## Выключение через Remote Config
+
+Параметр `monetization_enable` = `false` выключает видео, rewarded и баннер кросс-промо вместе с
+AppLovin и подписками: см. [Monetization Remote Config](../Firebase/MonetizationRemoteConfig.md).
+
 ## Лимиты показов и AppLovin
 
 Лимиты кросс-промо (`cap`, либо `MaxShowCount` в старых конфигах) применяются

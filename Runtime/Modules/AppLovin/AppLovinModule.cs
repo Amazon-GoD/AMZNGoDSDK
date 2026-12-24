@@ -36,6 +36,7 @@ namespace AMZNGoDSDK.Runtime
         private bool _verboseLogging;
 
         private bool _sdkInitialized;
+        private bool _sdkStartRequested;
         private bool _callbacksSubscribed;
         private bool _isInterstitialShowing;
         private bool _isRewardedShowing;
@@ -84,12 +85,14 @@ namespace AMZNGoDSDK.Runtime
         /// </summary>
         public bool IsInterstitialReady =>
             _sdkInitialized
+            && SdkMonetization.IsEnabled
             && !string.IsNullOrWhiteSpace(_interstitialAdUnitId)
             && MaxSdk.IsInterstitialReady(_interstitialAdUnitId);
 
         /// <summary>Rewarded загружен и готов к мгновенному показу.</summary>
         public bool IsRewardedReady =>
             _sdkInitialized
+            && SdkMonetization.IsEnabled
             && !string.IsNullOrWhiteSpace(_rewardedAdUnitId)
             && MaxSdk.IsRewardedAdReady(_rewardedAdUnitId);
 
@@ -150,6 +153,26 @@ namespace AMZNGoDSDK.Runtime
                 return;
             }
 
+            SdkMonetization.Changed -= OnMonetizationChanged;
+            SdkMonetization.Changed += OnMonetizationChanged;
+
+            // Реклама выключена (или ответа Remote Config ещё не было): MAX не поднимаем вовсе,
+            // чтобы сети медиации не инициализировались и не запрашивали объявления.
+            if (!SdkMonetization.IsEnabled)
+            {
+                Debug.Log("[AppLovinModule] Реклама выключена через Remote Config — инициализация MAX отложена.");
+                return;
+            }
+
+            StartMaxSdk();
+        }
+
+        private void StartMaxSdk()
+        {
+            if (_sdkStartRequested)
+                return;
+
+            _sdkStartRequested = true;
             SubscribeCallbacks();
 
             MaxSdk.SetVerboseLogging(_verboseLogging);
@@ -164,12 +187,33 @@ namespace AMZNGoDSDK.Runtime
             MaxSdk.InitializeSdk();
         }
 
+        private void OnMonetizationChanged(bool enabled)
+        {
+            if (!enabled)
+            {
+                HideBanner();
+                return;
+            }
+
+            if (!_sdkStartRequested)
+            {
+                StartMaxSdk();
+                return;
+            }
+
+            // Пока реклама была выключена, загрузки и ретраи не шли.
+            LoadInterstitial();
+            LoadRewarded();
+        }
+
         public override void Cleanup()
         {
+            SdkMonetization.Changed -= OnMonetizationChanged;
             DestroyBanner();
             UnsubscribeCallbacks();
             StopRetryCoroutines();
             _sdkInitialized = false;
+            _sdkStartRequested = false;
             _isInterstitialShowing = false;
             _isRewardedShowing = false;
         }
@@ -200,7 +244,7 @@ namespace AMZNGoDSDK.Runtime
         /// </summary>
         public bool ShowBanner()
         {
-            if (!Enabled || !_sdkInitialized || !isActiveAndEnabled
+            if (!Enabled || !SdkMonetization.IsEnabled || !_sdkInitialized || !isActiveAndEnabled
                 || string.IsNullOrWhiteSpace(_bannerAdUnitId) || IsShowingAd)
                 return false;
 
@@ -284,6 +328,10 @@ namespace AMZNGoDSDK.Runtime
         /// </summary>
         public bool ShowInterstitial(Action onClose)
         {
+            // Не «нет фила»: запроса к медиации не было, в аналитику ничего не уходит.
+            if (!SdkMonetization.IsEnabled)
+                return false;
+
             if (!Enabled || !IsInterstitialReady)
             {
                 Debug.LogWarning($"[AppLovinModule] ShowInterstitial: нет готового ad'а (Enabled={Enabled}, initialized={_sdkInitialized}).");
@@ -315,6 +363,9 @@ namespace AMZNGoDSDK.Runtime
         /// </summary>
         public bool ShowRewarded(Action onClose, Action onRewarded)
         {
+            if (!SdkMonetization.IsEnabled)
+                return false;
+
             if (!Enabled || !IsRewardedReady)
             {
                 Debug.LogWarning($"[AppLovinModule] ShowRewarded: нет готового ad'а (Enabled={Enabled}, initialized={_sdkInitialized}).");
@@ -597,7 +648,7 @@ namespace AMZNGoDSDK.Runtime
 
         private void LoadInterstitial()
         {
-            if (!Enabled || !_sdkInitialized || string.IsNullOrWhiteSpace(_interstitialAdUnitId))
+            if (!Enabled || !SdkMonetization.IsEnabled || !_sdkInitialized || string.IsNullOrWhiteSpace(_interstitialAdUnitId))
                 return;
 
             MaxSdk.LoadInterstitial(_interstitialAdUnitId);
@@ -605,7 +656,7 @@ namespace AMZNGoDSDK.Runtime
 
         private void LoadRewarded()
         {
-            if (!Enabled || !_sdkInitialized || string.IsNullOrWhiteSpace(_rewardedAdUnitId))
+            if (!Enabled || !SdkMonetization.IsEnabled || !_sdkInitialized || string.IsNullOrWhiteSpace(_rewardedAdUnitId))
                 return;
 
             MaxSdk.LoadRewardedAd(_rewardedAdUnitId);

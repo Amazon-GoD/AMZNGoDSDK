@@ -7,6 +7,48 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+No backend changes. Without the new Remote Config parameter ads and
+subscriptions work as in 1.0.15.
+
+### Added
+
+- **Remote switch for ads and subscriptions.** The Firebase Remote Config
+  parameter `monetization_enable` set to `false` turns off interstitial and
+  rewarded ads, the cross-promo and AppLovin MAX banners, `ShowSubBanner` and
+  new subscription purchases, starting from the next launch. MAX is not
+  initialized while ads are off. Active subscriptions, one-time and consumable
+  purchases are not affected. The parameter name is set in SDK Settings →
+  Firebase → Monetization Remote Config Key. See
+  `Runtime/Modules/Firebase/MonetizationRemoteConfig.md`.
+- While ads are off, `ShowRewarded` shows nothing and grants the reward at once
+  (`onRewarded`, then `onClose`). The same applies on the first launch until
+  Remote Config answers.
+- `AmznGoDSDKCore.IsMonetizationEnabled` / `OnMonetizationChanged`: hide the
+  game's own subscription buttons.
+
+### Changed
+
+- With Remote Config enabled the SDK fetches it on every launch. Before, games
+  without Adjust fetched at most once per **Fetch interval** (12 hours).
+- On the first launch after an install, ads and subscription banners wait for
+  the first Remote Config answer, at most the fetch timeout plus 5 seconds.
+- The rotation of subscription banners continues between launches. Before, it
+  restarted with every launch, so a game showing one banner per launch always
+  showed the first one.
+- The cross-promo / MAX banner is hidden while a subscription banner is open:
+  the native MAX banner was drawn on top of it, and a covered cross-promo banner
+  kept counting impressions.
+
+### Fixed
+
+- A subscription without banner images no longer takes a turn in the
+  `ShowSubBanner` rotation. SDK Settings stores an empty `default` placement for
+  every subscription, so on its turn the call logged an error and showed
+  nothing. Placements without images are skipped as well.
+- The rotation moves only when a banner was actually shown.
+- Rotating the device with a subscription banner open no longer restarts the
+  close-button delay.
+
 ## [1.0.15] - 2026-12-16
 
 Games need no code changes. The backend has to store the two new fields before

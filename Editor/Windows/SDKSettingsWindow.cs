@@ -747,6 +747,12 @@ namespace AMZNGoDSDK.Editor
                             "Имя параметра Firebase Remote Config для включения Adjust. Пустое значение использует adjust_enable. " +
                             "1–100 символов: латиница, цифры, '_'; первый символ — буква или '_'."),
                             _currentSettings.Firebase.AdjustEnableRemoteConfigKey);
+                    _currentSettings.Firebase.MonetizationRemoteConfigKey = EditorGUILayout
+                        .TextField(new GUIContent("Monetization Remote Config Key",
+                            "Имя параметра Firebase Remote Config, который разом выключает рекламу (видео, rewarded, баннеры кросс-промо и MAX) " +
+                            "и подписки (баннеры ShowSubBanner и покупку). Значения: true / false; без параметра в консоли всё включено. " +
+                            "Пустое поле использует monetization_enable. 1–100 символов: латиница, цифры, '_'; первый символ — буква или '_'."),
+                            _currentSettings.Firebase.MonetizationRemoteConfigKey);
                     using (new EditorGUI.DisabledScope(!_currentSettings.Firebase.EnableRemoteConfig))
                     {
                         var firebase = _currentSettings.Firebase;
@@ -754,7 +760,9 @@ namespace AMZNGoDSDK.Editor
                             "Fetch timeout (seconds)", firebase.RemoteConfigFetchTimeoutSeconds > 0
                                 ? firebase.RemoteConfigFetchTimeoutSeconds : FirebaseSettingData.DefaultFetchTimeoutSeconds));
                         firebase.RemoteConfigMinimumFetchIntervalSeconds = Mathf.Max(1, EditorGUILayout.IntField(
-                            "Fetch interval (seconds)", firebase.RemoteConfigMinimumFetchIntervalSeconds > 0
+                            new GUIContent("Fetch interval (seconds)",
+                                "SDK запрашивает Remote Config при каждом запуске игры независимо от этого интервала. " +
+                                "Интервал действует для запросов, которые делает сама игра."), firebase.RemoteConfigMinimumFetchIntervalSeconds > 0
                                 ? firebase.RemoteConfigMinimumFetchIntervalSeconds : FirebaseSettingData.DefaultMinimumFetchIntervalSeconds));
                     }
 

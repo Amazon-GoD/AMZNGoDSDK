@@ -120,6 +120,66 @@ namespace AMZNGoDSDK.Runtime.Tests
         {
             CrossPromoModule.OnBannerProviderChanged -= _listener;
             UnityEngine.Object.DestroyImmediate(_go);
+            SdkMonetization.Reset();
+        }
+
+        // One Remote Config parameter closes the slot for both providers, whatever the game switched on.
+        [Test]
+        public void Module_MonetizationOff_ClosesBannerSlot()
+        {
+            Assert.IsTrue(_module.IsBannerSlotOpen);
+
+            SdkMonetization.Resolve(false);
+            Assert.IsFalse(_module.IsBannerSlotOpen);
+            Assert.IsFalse(_module.HasFill);
+            Assert.IsTrue(_module.BannerEnabled, "The game's own switch must not change.");
+
+            SdkMonetization.Resolve(true);
+            Assert.IsTrue(_module.IsBannerSlotOpen);
+        }
+
+        // While ads are off a rewarded button still works: the reward comes without a video.
+        [Test]
+        public void Module_MonetizationOff_RewardedGrantsRewardThenCloses()
+        {
+            _module.Construct(new CrossPromoSettingData { Enabled = true });
+            SdkMonetization.Resolve(false);
+            var calls = new List<string>();
+
+            _module.ShowRewarded(() => calls.Add("close"), null, () => calls.Add("reward"));
+            _module.ShowInterstitial(() => calls.Add("inter_close"));
+
+            Assert.AreEqual(new[] { "reward", "close", "inter_close" }, calls.ToArray());
+        }
+
+        [Test]
+        public void Module_FirstLaunchPending_KeepsBannerSlotClosed()
+        {
+            SdkMonetization.Begin(null);
+
+            Assert.IsFalse(_module.IsBannerSlotOpen);
+        }
+
+        // The native MAX banner is drawn above all Unity UI, including the subscription banner.
+        [Test]
+        public void Module_CoveredBySubscriptionBanner_ClosesBannerSlot()
+        {
+            _module.SetCoveredBySubscriptionBanner(true);
+            Assert.IsFalse(_module.IsBannerSlotOpen);
+            Assert.IsTrue(_module.BannerEnabled, "The game's own switch must not change.");
+
+            _module.SetCoveredBySubscriptionBanner(false);
+            Assert.IsTrue(_module.IsBannerSlotOpen);
+        }
+
+        [Test]
+        public void Module_MonetizationOff_FallbackShowLeavesRequestToCaller()
+        {
+            SdkMonetization.Resolve(false);
+            bool closed = false;
+
+            Assert.IsFalse(_module.TryShowMediationFallback(false, () => closed = true, null, null));
+            Assert.IsFalse(closed);
         }
 
         [Test]
