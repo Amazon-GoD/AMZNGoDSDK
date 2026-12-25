@@ -13,12 +13,15 @@ namespace AMZNGoDSDK.Runtime
         public const string AdjustEnableTestId = "adjust_enable";
         public const string AdjustEnabledGroup = "true";
         public const string AdjustDisabledGroup = "false";
+        // Ads and subscriptions switch, see MonetizationRemoteConfig.md.
+        public const string DefaultMonetizationRemoteConfigKey = "monetization_enable";
 
         public bool EnableAnalytics = true;
         public bool EnableCrashlytics = true;
         // New installations resolve the built-in Adjust flag without extra setup.
         public bool EnableRemoteConfig = true;
         public string AdjustEnableRemoteConfigKey = AdjustEnableTestId;
+        public string MonetizationRemoteConfigKey = DefaultMonetizationRemoteConfigKey;
         public int RemoteConfigFetchTimeoutSeconds = DefaultFetchTimeoutSeconds;
         public int RemoteConfigMinimumFetchIntervalSeconds = DefaultMinimumFetchIntervalSeconds;
         public string ABTestConstantsPath = DefaultABTestConstantsPath;
@@ -41,6 +44,32 @@ namespace AMZNGoDSDK.Runtime
         {
             string key = value?.Trim();
             return IsValidRemoteConfigKey(key) ? key : AdjustEnableTestId;
+        }
+
+        public static string NormalizeMonetizationRemoteConfigKey(string value)
+        {
+            string key = value?.Trim();
+            return IsValidRemoteConfigKey(key) ? key : DefaultMonetizationRemoteConfigKey;
+        }
+
+        /// <summary>
+        /// Reads an on/off parameter typed by hand in the console. Accepts the spellings Firebase itself
+        /// accepts for BooleanValue, in any case. False when the value is empty or unreadable.
+        /// </summary>
+        public static bool TryParseRemoteFlag(string value, out bool enabled)
+        {
+            switch (value?.Trim().ToLowerInvariant())
+            {
+                case "true": case "1": case "t": case "yes": case "y": case "on":
+                    enabled = true;
+                    return true;
+                case "false": case "0": case "f": case "no": case "n": case "off":
+                    enabled = false;
+                    return true;
+                default:
+                    enabled = false;
+                    return false;
+            }
         }
     }
 

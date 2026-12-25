@@ -80,9 +80,10 @@ namespace AMZNGoDSDK.Runtime
         /// means a clip is preloaded for an instant swap; for the ExoPlayer backend (native
         /// overlay buffers on show) it means the remote config has at least one video.</summary>
         public bool IsVideoReady =>
-            _videoBackend == VideoPlayerBackend.ExoPlayer
+            SdkMonetization.IsEnabled
+            && (_videoBackend == VideoPlayerBackend.ExoPlayer
                 ? (_crossPromoConfig?.Videos != null && _crossPromoConfig.Videos.Count > 0)
-                : (_preloadPlayer != null && _preloadPlayer.IsPreloaded);
+                : (_preloadPlayer != null && _preloadPlayer.IsPreloaded));
 
         /// <summary>
         /// Последний фетч конфига вернул хотя бы одно видео.
@@ -113,7 +114,8 @@ namespace AMZNGoDSDK.Runtime
         /// </para>
         /// </summary>
         public bool HasFill =>
-            _configFetchReturnedVideos && !IsSimulatingExhaustedCaps && (_crossPromoConfig?.HasAvailableVideos() ?? false);
+            SdkMonetization.IsEnabled
+            && _configFetchReturnedVideos && !IsSimulatingExhaustedCaps && (_crossPromoConfig?.HasAvailableVideos() ?? false);
 
         // Баннер наследует тот же cap/master-флаг, что и interstitial/rewarded.
         // Отсутствие загруженного конфига не означает, что его cap уже исчерпан.
@@ -135,6 +137,15 @@ namespace AMZNGoDSDK.Runtime
         /// module so it survives scene changes and banner instances.
         /// </summary>
         public bool BannerEnabled { get; private set; } = true;
+
+        private bool _coveredBySubscriptionBanner;
+
+        /// <summary>
+        /// Nothing on the SDK side forbids a banner right now: ads are allowed, the game keeps the
+        /// slot on, and no fullscreen SDK screen is open.
+        /// </summary>
+        internal bool IsBannerSlotOpen =>
+            SdkMonetization.IsEnabled && BannerEnabled && !_coveredBySubscriptionBanner && !IsVideoPromoVisible;
 
         /// <summary>
         /// Whether the banner may switch to AppLovin MAX once the cross-promo caps are
@@ -172,6 +183,26 @@ namespace AMZNGoDSDK.Runtime
             // remove-then-add гарантирует отсутствие двойной подписки.
             SceneManager.sceneLoaded -= OnSceneLoadedRefreshPreload;
             SceneManager.sceneLoaded += OnSceneLoadedRefreshPreload;
+
+            SdkMonetization.Changed -= OnMonetizationChanged;
+            SdkMonetization.Changed += OnMonetizationChanged;
+        }
+
+        /// <summary>
+        /// Баннеры и показы проверяют выключатель сами; здесь — только фоновая предзагрузка,
+        /// которая при выключенной рекламе зря тратила бы трафик и декодер.
+        /// </summary>
+        private void OnMonetizationChanged(bool enabled)
+        {
+            if (!enabled)
+            {
+                DisposePreloadPlayer();
+                _preloadedConfig = null;
+                return;
+            }
+
+            if (Enabled && _initializeRequested)
+                PreloadNextVideo();
         }
 
         // При каждой смене сцены тыкаем preload-плеер подстраховочным re-warmup'ом.
@@ -194,6 +225,7 @@ namespace AMZNGoDSDK.Runtime
         private void OnDestroy()
         {
             SceneManager.sceneLoaded -= OnSceneLoadedRefreshPreload;
+            SdkMonetization.Changed -= OnMonetizationChanged;
             if (_initCoroutine != null) { StopCoroutine(_initCoroutine); _initCoroutine = null; }
             if (_showCoroutine != null) { StopCoroutine(_showCoroutine); _showCoroutine = null; }
             if (_configRetryCoroutine != null) { StopCoroutine(_configRetryCoroutine); _configRetryCoroutine = null; }
@@ -386,7 +418,7 @@ namespace AMZNGoDSDK.Runtime
         /// </summary>
         public void RefreshPreloadIfStale()
         {
-            if (!Enabled) return;
+            if (!Enabled || !SdkMonetization.IsEnabled) return;
             if (_videoBackend != VideoPlayerBackend.UnityVideoPlayer) return;   // ExoPlayer: нет Unity-preload
             if (_crossPromoConfig == null) return;   // Init ещё не завершён
 
@@ -567,6 +599,13 @@ namespace AMZNGoDSDK.Runtime
         }
 
         /// <summary>
+        /// Called by the core while the fullscreen subscription banner is open: the native MAX
+        /// banner would be drawn on top of it, and a covered creative would keep counting
+        /// impressions. Separate from <see cref="BannerEnabled"/>, which belongs to the game.
+        /// </summary>
+        public void SetCoveredBySubscriptionBanner(bool covered) => _coveredBySubscriptionBanner = covered;
+
+        /// <summary>
         /// Allows or forbids replacing the cross-promo banner with the MAX banner. Banners
         /// re-read it within a quarter of a second.
         /// </summary>
@@ -741,7 +780,7 @@ namespace AMZNGoDSDK.Runtime
         /// </summary>
         public bool TryShowMediationFallback(bool rewarded, Action onClose, Action onCTAClick, Action onRewarded)
         {
-            if (!Enabled || !_configFetchReturnedVideos
+            if (!Enabled || !SdkMonetization.IsEnabled || !_configFetchReturnedVideos
                 || !(_crossPromoConfig?.HasAvailableVideos(ignoreShowLimit: true) ?? false))
                 return false;
 
@@ -776,6 +815,17 @@ namespace AMZNGoDSDK.Runtime
             if (!Enabled)
             {
                 Debug.LogWarning("[CrossPromoModule] ShowVideoInternal: module is DISABLED");
+                onClose?.Invoke();
+                yield break;
+            }
+
+            // Единственная точка входа всех показов видео, поэтому прямые вызовы модуля тоже здесь.
+            if (!SdkMonetization.IsEnabled)
+            {
+                Debug.Log("[CrossPromoModule] ShowVideoInternal: ads are switched off by Remote Config.");
+                // Rewarded (onRewarded задан только у него) выдаёт награду без показа, как и фасад.
+                try { onRewarded?.Invoke(); }
+                catch (Exception exception) { Debug.LogException(exception); }
                 onClose?.Invoke();
                 yield break;
             }
@@ -1030,7 +1080,7 @@ namespace AMZNGoDSDK.Runtime
         /// </summary>
         internal void PreloadNextVideo()
         {
-            if (!Enabled) return;
+            if (!Enabled || !SdkMonetization.IsEnabled) return;
 
             if (_crossPromoConfig == null)
                 return;

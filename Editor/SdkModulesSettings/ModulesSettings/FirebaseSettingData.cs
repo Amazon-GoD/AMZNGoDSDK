@@ -13,6 +13,7 @@ namespace AMZNGoDSDK.Editor
         public bool EnableCrashlytics = true;
         public bool EnableRemoteConfig = true;
         public string AdjustEnableRemoteConfigKey = Runtime.FirebaseSettingData.AdjustEnableTestId;
+        public string MonetizationRemoteConfigKey = Runtime.FirebaseSettingData.DefaultMonetizationRemoteConfigKey;
         public int RemoteConfigFetchTimeoutSeconds = DefaultFetchTimeoutSeconds;
         public int RemoteConfigMinimumFetchIntervalSeconds = DefaultMinimumFetchIntervalSeconds;
         public string ABTestConstantsPath = Runtime.FirebaseSettingData.DefaultABTestConstantsPath;

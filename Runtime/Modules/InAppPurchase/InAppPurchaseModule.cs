@@ -239,6 +239,17 @@ namespace AMZNGoDSDK.Runtime
 
             _analytics.PurchaseRequested(productId);     // ПЕРВОЙ строкой — каждое нажатие (IAP-29)
 
+            // Подписки выключены параметром Remote Config. Разовые и расходуемые покупки, а также
+            // права уже оформленных подписок это не затрагивает. В отличие от остальных blocked,
+            // игра получает failed: отказ штатный, и экран «покупка…» должен закрыться.
+            if (SdkMonetization.IsDisabled && IsSubscriptionProduct(productId))
+            {
+                Debug.LogWarning($"[AMZNGoDSDK] Subscriptions are switched off by Remote Config, rejecting {productId}");
+                _analytics.PurchaseBlocked(productId, "monetization_disabled");
+                SafeInvokePurchaseFailed(productId);
+                return;
+            }
+
             // IAP-29: линия раздела — ушёл вызов в Amazon или нет. Локальные отказы — в
             // blocked, started шлётся только после успешного TryPurchase: инварианты
             // requested = started + blocked и started = success + failed.
@@ -1086,6 +1097,15 @@ namespace AMZNGoDSDK.Runtime
         #region Subscription Banner
 
         private SubscriptionBannerPresenter _bannerPresenter;
+
+        /// <summary>
+        /// Баннер подписки появился на экране (true) или убран (false). Ядро прячет по нему
+        /// рекламный баннер: нативный MAX рисуется поверх любого Unity UI.
+        /// </summary>
+        public event Action<bool> SubscriptionBannerVisibilityChanged;
+
+        internal void NotifySubscriptionBannerVisibility(bool visible) =>
+            SubscriptionBannerVisibilityChanged?.Invoke(visible);
 
         /// <summary>Seconds until the banner's close button appears (SDK Settings → In-App Purchase).</summary>
         internal float SubscriptionBannerCloseButtonDelay =>

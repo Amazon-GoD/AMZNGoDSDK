@@ -1,17 +1,24 @@
-# AMZN GoD SDK for Unity — 1.0.15
+# AMZN GoD SDK for Unity — 1.0.16
 
-Стабильная версия от 16 декабря 2026 года. В Unity Package Manager можно
+Стабильная версия от 25 декабря 2026 года. В Unity Package Manager можно
 закрепить пакет ссылкой:
 
-`https://github.com/Amazon-GoD/AMZNGoDSDK.git#v1.0.15`
+`https://github.com/Amazon-GoD/AMZNGoDSDK.git#v1.0.16`
 
 Ветка `#Releases` содержит последний стабильный релиз. Репозиторий
 публичный: ключи и конфиги игр (`google-services.json`, `amzn_god_sdk.json`,
 `AppLovinSettings.asset`) в него не кладутся.
 
-[Изменения 1.0.15](CHANGELOG.md) · [Установка и интеграция](Documentation~/README.md)
+[Изменения 1.0.16](CHANGELOG.md) · [Установка и интеграция](Documentation~/README.md)
 · [Android-зависимости и миграция](Documentation~/ANDROID-DEPENDENCIES.md)
 
+Версия 1.0.16 добавляет выключатель рекламы и подписок: один параметр Firebase
+Remote Config убирает видео, баннеры кросс-промо и MAX, баннеры подписок и
+покупку подписок, а rewarded выдаёт награду без показа
+([настройка](Runtime/Modules/Firebase/MonetizationRemoteConfig.md); если игры
+живут в одном Firebase-проекте, задайте каждой своё имя параметра). Ротация
+баннеров подписок теперь продолжается между запусками и пропускает подписки без
+картинок. Firebase запускается и без Google Play services.
 Версия 1.0.15 различает в аналитике установки без Fire ID: их события несут
 `install_id` (случайный идентификатор установки), а на детском профиле Amazon
 Kids ещё и `child_profile`. В играх ничего менять не нужно; бэкенд игнорирует

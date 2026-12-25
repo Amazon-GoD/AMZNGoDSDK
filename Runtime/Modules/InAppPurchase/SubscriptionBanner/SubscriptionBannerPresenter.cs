@@ -23,7 +23,10 @@ namespace AMZNGoDSDK.Runtime
     ///    Settings по кругу; передан набор пар (SKU, плейсмент) — эти пары по кругу. Уже
     ///    оформленные подписки в круге пропускаются.
     ///  * Плейсмент не указан — плейсменты подписки идут по кругу (у каждой подписки свой круг);
-    ///    если он один, показывается он.
+    ///    если он один, показывается он. Плейсменты без картинок в круге пропускаются.
+    ///  * Круги сохраняются между запусками (<see cref="SubscriptionBannerRotation"/>).
+    ///  * Подписки выключены параметром Remote Config (<see cref="SdkMonetization"/>) — баннер не
+    ///    показывается, открытый и ожидающий закрываются с onClosed(false).
     ///  * Ориентация — по экрану устройства (ширина ≥ высоты — горизонтальный префаб). Повернули
     ///    экран при открытом баннере — баннер пересобирается под новую ориентацию.
     ///  * «Купить» покупает SKU этого баннера. Отказ и отмена покупки баннер не закрывают —
@@ -49,6 +52,8 @@ namespace AMZNGoDSDK.Runtime
 
         private const float StateWaitTimeoutSeconds = 10f;
 
+        private const string RotationPrefsKey = "AMZN_SubBannerRotation";
+
         /// <summary>
         /// Тестовая среда (Testing/IAPTestPanel) подставляет сюда симуляцию покупки там, где нет
         /// настоящего Appstore: в редакторе BuyProduct уходит в заглушку плагина и не отвечает.
@@ -72,6 +77,21 @@ namespace AMZNGoDSDK.Runtime
             // Выбрано при показе.
             public string Sku;
             public SubscriptionBannerPlacement Placement;
+
+            // Когда появляется крестик, Time.realtimeSinceStartup: пересборка под новую ориентацию
+            // не должна начинать отсчёт заново.
+            public float CloseButtonTime;
+        }
+
+        private struct Selection
+        {
+            public SubscriptionBannerProduct Config;
+            public string Sku;
+            public SubscriptionBannerPlacement Placement;
+            public int CandidateIndex;
+
+            // Позиция в круге плейсментов; -1 — плейсмент запрошен явно, круг не двигаем.
+            public int PlacementIndex;
         }
 
         private InAppPurchaseModule _module;
@@ -79,10 +99,12 @@ namespace AMZNGoDSDK.Runtime
         private SubscriptionBannerSettings _settings;
         private bool _settingsLoaded;
 
-        // Круги живут до перезапуска игры и сдвигаются только при показе: следующий кандидат
-        // по ключу набора и следующий плейсмент каждой подписки.
-        private readonly Dictionary<string, int> _candidateRotation = new(StringComparer.Ordinal);
-        private readonly Dictionary<string, int> _placementRotation = new(StringComparer.Ordinal);
+        // Круги сдвигаются только при состоявшемся показе: следующий кандидат по ключу набора и
+        // следующий плейсмент каждой подписки.
+        private SubscriptionBannerRotation _rotation;
+
+        private SubscriptionBannerRotation Rotation =>
+            _rotation ??= SubscriptionBannerRotation.FromJson(PlayerPrefs.GetString(RotationPrefsKey, string.Empty));
 
         private Request _pending;
         private float _pendingDeadline;
@@ -151,6 +173,12 @@ namespace AMZNGoDSDK.Runtime
         private bool TryShow(List<(string Sku, string Placement)> candidates, string rotationKey,
                              bool explicitCandidates, Action<bool> onClosed)
         {
+            if (SdkMonetization.IsDisabled)
+            {
+                Debug.Log($"{Tag} Подписки выключены через Remote Config — баннер не показан.");
+                return false;
+            }
+
             // Отсеиваем то, что показать нельзя в принципе. Явно запрошенное — с предупреждением;
             // в круге по всем подпискам подписка без картинок просто не участвует.
             var usable = new List<(string Sku, string Placement)>(candidates.Count);
@@ -217,8 +245,7 @@ namespace AMZNGoDSDK.Runtime
             if (!_module.IsSubscriptionProduct(sku))
                 return $"'{sku}' не настроен как включённая подписка (SDK Settings → In-App Purchase).";
 
-            SubscriptionBannerProduct config = LoadSettings()?.Find(sku);
-            if (config?.Placements == null || config.Placements.Count == 0)
+            if (LoadSettings()?.Find(sku)?.FindFirstWithImage() == null)
                 return $"Для '{sku}' не настроены картинки баннера (SDK Settings → In-App Purchase → Subscription Banner).";
 
             return null;
@@ -258,6 +285,12 @@ namespace AMZNGoDSDK.Runtime
 
         private void Update()
         {
+            if (SdkMonetization.IsDisabled && (_pending != null || IsVisible))
+            {
+                Hide();
+                return;
+            }
+
             if (_pending != null)
                 TickPending();
 
@@ -307,11 +340,12 @@ namespace AMZNGoDSDK.Runtime
         /// <summary>
         /// Можно ли верить ответу «подписки нет». С настоящим Appstore — только после сверки с
         /// Amazon в этой сессии. Без него (редактор, десктоп) сверки не будет никогда: там
-        /// достаточно загруженных сохранённых прав.
+        /// достаточно загруженных сохранённых прав. На первом запуске ждём и ответа Remote Config:
+        /// подписки могут быть выключены.
         /// </summary>
         private bool IsSubscriptionStateKnown()
         {
-            if (!_module.IsInitialized)
+            if (!_module.IsInitialized || SdkMonetization.IsPending)
                 return false;
 
 #if UNITY_ANDROID && !UNITY_EDITOR
@@ -323,27 +357,47 @@ namespace AMZNGoDSDK.Runtime
 
         private bool Present(Request request)
         {
-            if (!PickCandidate(request, out SubscriptionBannerProduct config))
+            if (!PickCandidate(request, out Selection selection))
                 return false;
 
-            if (!Spawn(request, config))
+            request.Sku = selection.Sku;
+            request.Placement = selection.Placement;
+            request.CloseButtonTime = Time.realtimeSinceStartup + _module.SubscriptionBannerCloseButtonDelay;
+
+            if (!Spawn(request, selection.Config))
                 return false;
 
             _current = request;
+            AdvanceRotation(request, selection);
+            _module.NotifySubscriptionBannerVisibility(true);
             Debug.Log($"{Tag} Показан баннер '{request.Sku}', плейсмент '{request.Placement.Name}'.");
             return true;
         }
+
+        private void AdvanceRotation(Request request, Selection selection)
+        {
+            if (request.RotationKey != null)
+                Rotation.MarkShown(CandidateKey(request.RotationKey), selection.CandidateIndex);
+
+            if (selection.PlacementIndex >= 0)
+                Rotation.MarkShown(PlacementKey(selection.Sku), selection.PlacementIndex);
+
+            PlayerPrefs.SetString(RotationPrefsKey, Rotation.ToJson());
+            PlayerPrefs.Save();
+        }
+
+        // Префиксы разводят два вида кругов в одном хранилище.
+        private static string CandidateKey(string rotationKey) => "set:" + rotationKey;
+        private static string PlacementKey(string sku) => "sku:" + sku;
 
         /// <summary>
         /// Следующий по кругу кандидат с неоформленной подпиской; плейсмент у него — запрошенный
         /// или следующий по кругу этой подписки. false — показывать некого.
         /// </summary>
-        private bool PickCandidate(Request request, out SubscriptionBannerProduct config)
+        private bool PickCandidate(Request request, out Selection selection)
         {
             int count = request.Candidates.Count;
-            int start = 0;
-            if (request.RotationKey != null && _candidateRotation.TryGetValue(request.RotationKey, out int next))
-                start = next % count;
+            int start = request.RotationKey != null ? Rotation.GetNext(CandidateKey(request.RotationKey), count) : 0;
 
             for (int i = 0; i < count; i++)
             {
@@ -353,24 +407,30 @@ namespace AMZNGoDSDK.Runtime
                 if (_module.IsSubscribed(sku))
                     continue;
 
-                config = LoadSettings()?.Find(sku);
-                if (config?.Placements == null || config.Placements.Count == 0)
+                SubscriptionBannerProduct config = LoadSettings()?.Find(sku);
+                if (config?.FindFirstWithImage() == null)
                     continue;
 
-                if (request.RotationKey != null)
-                    _candidateRotation[request.RotationKey] = index + 1;
-
-                request.Sku = sku;
-                request.Placement = ResolvePlacement(config, placement);
+                selection = new Selection
+                {
+                    Config = config,
+                    Sku = sku,
+                    CandidateIndex = index,
+                    Placement = ResolvePlacement(config, sku, placement, out int placementIndex),
+                    PlacementIndex = placementIndex,
+                };
                 return true;
             }
 
-            config = null;
+            selection = default;
             return false;
         }
 
-        private SubscriptionBannerPlacement ResolvePlacement(SubscriptionBannerProduct config, string requested)
+        private SubscriptionBannerPlacement ResolvePlacement(SubscriptionBannerProduct config, string sku,
+                                                             string requested, out int circleIndex)
         {
+            circleIndex = -1;
+
             if (requested != null)
             {
                 SubscriptionBannerPlacement named = config.FindPlacement(requested);
@@ -381,21 +441,36 @@ namespace AMZNGoDSDK.Runtime
                 return config.Placements[0];
             }
 
-            // По кругу: счётчик двигается только при реальном показе.
-            _placementRotation.TryGetValue(config.ProductId.Trim(), out int index);
-            index %= config.Placements.Count;
-            _placementRotation[config.ProductId.Trim()] = index + 1;
-            return config.Placements[index];
+            // По кругу, пропуская плейсменты без картинок: вместо них показался бы дубль чужой.
+            int count = config.Placements.Count;
+            int start = Rotation.GetNext(PlacementKey(sku), count);
+            for (int i = 0; i < count; i++)
+            {
+                int index = (start + i) % count;
+                SubscriptionBannerPlacement placement = config.Placements[index];
+                if (placement != null && placement.HasImage)
+                {
+                    circleIndex = index;
+                    return placement;
+                }
+            }
+
+            // Недостижимо: PickCandidate берёт только подписки, у которых есть картинка.
+            return config.Placements[0];
         }
 
         private bool Spawn(Request request, SubscriptionBannerProduct config)
         {
             bool horizontal = IsHorizontalScreen();
 
-            // Нет картинки у плейсмента — берём картинку плейсмента по умолчанию.
+            // Нет картинки у запрошенного плейсмента — берём первую заданную, начиная с «default».
             Sprite background = request.Placement.GetBackground(horizontal);
-            if (background == null && config != null && config.Placements.Count > 0)
-                background = config.Placements[0].GetBackground(horizontal);
+            if (background == null)
+            {
+                SubscriptionBannerPlacement fallback = config?.FindFirstWithImage();
+                if (fallback != null)
+                    background = fallback.GetBackground(horizontal);
+            }
 
             if (background == null)
             {
@@ -443,10 +518,7 @@ namespace AMZNGoDSDK.Runtime
             view.ContinueClicked += HandleContinue;
             view.CloseClicked += HandleClose;
             // The delay comes from SDK Settings, not from the prefab: games do not edit SDK prefabs.
-            if (_module != null)
-                view.Show(background, _module.SubscriptionBannerCloseButtonDelay);
-            else
-                view.Show(background);
+            view.Show(background, request.CloseButtonTime - Time.realtimeSinceStartup);
 
             _root = root;
             _shownHorizontal = horizontal;
@@ -462,6 +534,7 @@ namespace AMZNGoDSDK.Runtime
             if (!Spawn(request, config))
             {
                 _current = null;
+                _module.NotifySubscriptionBannerVisibility(false);
                 Finish(request, false);
             }
         }
@@ -493,6 +566,7 @@ namespace AMZNGoDSDK.Runtime
             if (request == null)
                 return;
 
+            _module.NotifySubscriptionBannerVisibility(false);
             Debug.Log($"{Tag} Баннер '{request.Sku}' закрыт ({(subscribed ? "подписка оформлена" : "без покупки")}).");
             Finish(request, subscribed);
         }

@@ -63,6 +63,7 @@ namespace AMZNGoDSDK.Editor.Tests
             Assert.AreEqual(AnalyticsAppType.None, editor.Analytics.AppType);
             Assert.AreEqual(Runtime.CrossPromoSettingData.DefaultConfigUrl, editor.CrossPromo.ConfigUrl);
             Assert.AreEqual(Runtime.FirebaseSettingData.AdjustEnableTestId, editor.Firebase.AdjustEnableRemoteConfigKey);
+            Assert.AreEqual(Runtime.FirebaseSettingData.DefaultMonetizationRemoteConfigKey, editor.Firebase.MonetizationRemoteConfigKey);
             Assert.AreEqual(Runtime.FirebaseSettingData.DefaultABTestConstantsPath, editor.Firebase.ABTestConstantsPath);
         }
 
@@ -131,6 +132,7 @@ namespace AMZNGoDSDK.Editor.Tests
             editor.AppLovin.InterstitialAdPlacement = "  ";
             editor.AppLovin.RewardedAdPlacement = " rewarded_main ";
             editor.Firebase.AdjustEnableRemoteConfigKey = "1-invalid";
+            editor.Firebase.MonetizationRemoteConfigKey = "  ";
             editor.Firebase.RemoteConfigFetchTimeoutSeconds = 0;
             editor.Firebase.RemoteConfigMinimumFetchIntervalSeconds = -5;
             editor.Firebase.ABTestConstantsPath = "Assets\\Game\\ABTestConstants.cs";
@@ -140,6 +142,7 @@ namespace AMZNGoDSDK.Editor.Tests
             Assert.AreEqual(Runtime.AppLovinSettingData.DefaultInterstitialAdPlacement, runtime.AppLovin.InterstitialAdPlacement);
             Assert.AreEqual("rewarded_main", runtime.AppLovin.RewardedAdPlacement);
             Assert.AreEqual(Runtime.FirebaseSettingData.AdjustEnableTestId, runtime.Firebase.AdjustEnableRemoteConfigKey);
+            Assert.AreEqual(Runtime.FirebaseSettingData.DefaultMonetizationRemoteConfigKey, runtime.Firebase.MonetizationRemoteConfigKey);
             Assert.AreEqual(Runtime.FirebaseSettingData.DefaultFetchTimeoutSeconds, runtime.Firebase.RemoteConfigFetchTimeoutSeconds);
             Assert.AreEqual(Runtime.FirebaseSettingData.DefaultMinimumFetchIntervalSeconds, runtime.Firebase.RemoteConfigMinimumFetchIntervalSeconds);
             Assert.AreEqual("Assets/Game/ABTestConstants.cs", runtime.Firebase.ABTestConstantsPath);

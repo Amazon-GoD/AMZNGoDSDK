@@ -37,9 +37,16 @@ Add the package to `Packages/manifest.json` (or through
 ```
 
 - `#Releases` — always the latest release.
-- `#vX.Y.Z` (currently `#v1.0.15`) — pin an exact release version.
+- `#vX.Y.Z` (currently `#v1.0.16`) — pin an exact release version.
 
-Version 1.0.15 tells installs without a Fire ID apart in analytics: their
+Version 1.0.16 adds a
+[remote switch for ads and subscriptions](#remote-switch-for-ads-and-subscriptions):
+one Firebase Remote Config parameter turns both off, and `ShowRewarded` then
+grants the reward without an ad. Games that share one Firebase project need
+their own parameter name each. The rotation of subscription banners continues
+between launches and skips subscriptions without images, and Firebase starts
+without Google Play services.
+Version 1.0.15 told installs without a Fire ID apart in analytics: their
 events carry `install_id` and, on an Amazon Kids child profile,
 `child_profile` (see
 [Analytics persistence and identity](#analytics-persistence-and-identity)).
@@ -205,6 +212,9 @@ sdk.OnBannerProviderChanged += provider =>
 };
 ```
 
+The slot is also hidden while the SDK's own fullscreen subscription banner
+(`ShowSubBanner`) is open. The switches above keep their values.
+
 While MAX is loading its first ad, or has no fill, the cross-promo creative
 stays on screen and `CurrentBannerProvider` is `CrossPromo`; the slot is never
 left empty. `SetAppLovinBannerPosition` applies immediately when the MAX banner
@@ -277,6 +287,22 @@ Apply these dimensions and calculations only to MAX. Cross-Promo remains
 of this SDK; adapt their MAX reservation path using the example above.
 
 MAX reference: [banner sizes and layout](https://support.applovin.com/en/max/unity/ad-formats/banner-and-mrec-ads).
+
+### Remote switch for ads and subscriptions
+
+One Firebase Remote Config parameter, `monetization_enable` by default
+(`AMZN GoD > SDK Settings > Firebase > Monetization Remote Config Key`), turns
+off all ads (video, rewarded, the cross-promo and MAX banners) together with
+subscriptions (`ShowSubBanner` and new subscription purchases). Set it to
+`false` in the Firebase console; it applies from the next launch. Without the
+parameter everything is on. Players who already subscribed keep their access.
+
+`ShowRewarded` called while ads are off shows nothing and grants the reward at
+once (`onRewarded`, then `onClose`), so rewarded buttons can stay. The SDK
+cannot see the game's own subscription UI: hide it by
+`AmznGoDSDKCore.IsMonetizationEnabled` and `OnMonetizationChanged`. Startup
+order, offline behaviour and an example are in
+`Runtime/Modules/Firebase/MonetizationRemoteConfig.md`.
 
 ### Advertising event fields
 
@@ -545,7 +571,7 @@ Fire OS reports its advertising ID as all zeros. Events built in such a session
 carry two more fields, right before `sdk_version`:
 
 ```json
-{"event_name":"cp_click","event_id":"9a8b7c6d5e4f40312a1b0c9d8e7f6a5b","paid_app_id":"com.example.paid","donor_app_id":"com.example.donor","device_id_hash":"unattributed","placement":"banner","child_profile":true,"install_id":"5e0c2a4f9b7d4c1e8a3f6b2d9c0e1f47","sdk_version":"1.0.15","app_version":"2.7.9","ts":1791480000000}
+{"event_name":"cp_click","event_id":"9a8b7c6d5e4f40312a1b0c9d8e7f6a5b","paid_app_id":"com.example.paid","donor_app_id":"com.example.donor","device_id_hash":"unattributed","placement":"banner","child_profile":true,"install_id":"5e0c2a4f9b7d4c1e8a3f6b2d9c0e1f47","sdk_version":"1.0.16","app_version":"2.7.9","ts":1791480000000}
 ```
 
 - `child_profile` is `true` only when the system read of the advertising ID
