@@ -7,8 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.0.16] - 2026-12-25
+
 No backend changes. Without the new Remote Config parameter ads and
 subscriptions work as in 1.0.15.
+
+Games that share one Firebase project need their own parameter name each (SDK
+Settings → Firebase → Monetization Remote Config Key): with the default name one
+parameter would switch off all of them.
 
 ### Added
 

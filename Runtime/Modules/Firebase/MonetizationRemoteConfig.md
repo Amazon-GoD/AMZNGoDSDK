@@ -34,8 +34,10 @@ SDK читает параметр сам, имя по умолчанию — `mo
 ## Настройка
 
 1. В **SDK Settings → Firebase** включите модуль и **Enable Remote Config**.
-2. При необходимости измените **Monetization Remote Config Key**. Имя должно отличаться от
-   **Adjust Remote Config Key** и от ID A/B-тестов из списка.
+2. Задайте имя параметра в **Monetization Remote Config Key**. Если в одном Firebase-проекте
+   несколько игр, имя должно быть своим у каждой, например `monetization_enable_mygame`: параметры
+   общие на проект, и один `monetization_enable` выключил бы все игры сразу. Имя должно отличаться
+   от **Adjust Remote Config Key** и от ID A/B-тестов из списка.
 3. В Firebase Console создайте параметр с этим именем и значением `true`, опубликуйте.
 4. Чтобы выключить рекламу и подписки, опубликуйте `false`. Условия Remote Config (версия
    приложения, страна, процент аудитории) работают как обычно.
